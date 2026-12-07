@@ -1,0 +1,26 @@
+# 后端依赖清单（运行时：Python 3.13）
+# 安装：python -m pip install -r requirements.txt
+# 版本按当前验证通过的环境锁定；升级前先跑 evals/run_eval.py 回归
+
+# Web 服务
+fastapi==0.115.0
+uvicorn==0.30.6
+pydantic==2.9.0
+python-dotenv==1.2.2
+
+# 数据库（PostgreSQL + pgvector + 迁移）
+SQLAlchemy==2.0.52
+psycopg[binary]==3.3.5
+pgvector==0.5.1
+alembic==1.19.2
+
+# LLM 与抓取
+openai==1.109.1
+dashscope==2.1.2
+httpx==0.28.1
+beautifulsoup4==4.12.3
+lxml==6.1.2
+readability-lxml==0.9
+
+# 行情数据
+tickflow==0.1.25

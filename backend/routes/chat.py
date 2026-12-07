@@ -1,0 +1,757 @@
+from fastapi import APIRouter
+import sys
+import asyncio
+import hashlib
+import inspect
+from datetime import datetime
+from fastapi import Depends, HTTPException
+from fastapi.responses import StreamingResponse, JSONResponse
+import json
+import os
+import time
+from sqlalchemy.exc import IntegrityError
+from openai import AsyncOpenAI
+import tools
+from auth import get_current_user, UserRef, current_user_id
+from database import session
+from models import Message, Memory, Conversation, ToolCall, LlmCall
+from embeddings import embed
+from services import actions, circuit, compress, history, quota
+from services.memory_rank import category_label, score_memory
+
+import traceback
+
+import httpx
+
+router = APIRouter()
+
+# P3 稳定性：显式超时与重试，可用环境变量覆盖
+LLM_CONNECT_TIMEOUT = float(os.getenv("LLM_CONNECT_TIMEOUT", "10"))
+LLM_READ_TIMEOUT = float(os.getenv("LLM_READ_TIMEOUT", "90"))
+TOOL_TIMEOUT = float(os.getenv("TOOL_TIMEOUT", "60"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
+print(f"[chat] 超时配置: LLM connect={LLM_CONNECT_TIMEOUT:g}s read={LLM_READ_TIMEOUT:g}s "
+      f"retries={LLM_MAX_RETRIES} tool={TOOL_TIMEOUT:g}s")
+
+client = AsyncOpenAI(
+        api_key=os.getenv("Qwen_API_KEY"),
+        base_url=os.getenv("Qwen_CHAT_BASE_URL"),
+        # connect=建连超时；read=流式相邻 chunk 的最大间隔（不是总时长）
+        timeout=httpx.Timeout(
+            LLM_READ_TIMEOUT, connect=LLM_CONNECT_TIMEOUT, write=30.0, pool=10.0
+        ),
+        max_retries=LLM_MAX_RETRIES,   # SDK 对 429/5xx/连接错误自动退避重试
+    )
+
+MODEL = os.getenv("MODEL")
+MAX_TOOL_ROUNDS = 5  # 工具调用循环上限，防止死循环
+CHECKPOINT_CHARS = 100 # 边流边存窗口：每攒够 100 字符落一次库（生产可按模型速度调大）
+_WEEKDAYS = "一二三四五六日"
+
+
+def _sse(event: dict) -> str:
+    """把一条事件序列化成 SSE 帧：data: {json}\\n\\n"""
+    return f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+
+
+def _tool_fingerprint(name: str, raw_arguments: str | None) -> str:
+    """工具名 + 原始实参字符串 的 sha256，用于识别「同一调用」。
+
+    用原始 arguments 而不是解析后的 dict：参数非法 JSON 时也能识别为同一坨错误；
+    模型换个参数顺序会被判成两次调用，属于可接受的误判（宁可少去重，不能错去重）。
+    """
+    return hashlib.sha256(f"{name}|{raw_arguments or ''}".encode("utf-8")).hexdigest()
+
+
+async def _run_tool_call(call):
+    """执行单个工具调用，返回 (result, status, latency_ms, args)。
+
+    不抛异常：工具错误一律转成 {"error": ...} 喂回模型，由模型决定怎么向用户解释。
+    供 asyncio.gather 并发调用——每个工具内部各自开 DB session，不共享连接。
+    """
+    fn = call.function
+    args: dict = {}
+    status = "success"
+    start = time.perf_counter()
+    # 熔断打开时快速失败：不要再让每个请求都完整踩一遍 15~50 秒的超时
+    if not circuit.allow(fn.name):
+        return {"error": circuit.open_message(fn.name)}, "failed", 0, {}
+    try:
+        func = tools.FUNCTIONS.get(fn.name)   # 用 get，未知工具不抛 KeyError
+        if func is None:
+            raise ValueError(f"未知工具: {fn.name}")
+        args = json.loads(fn.arguments or "{}")
+        # 真异步工具直接 await；同步阻塞工具（SDK/DB）丢线程池，
+        # 否则协程全程不让出事件循环，wait_for 的超时根本不会触发
+        if inspect.iscoroutinefunction(func):
+            coro = func(**args)
+        else:
+            coro = asyncio.to_thread(func, **args)
+        result = await asyncio.wait_for(coro, timeout=TOOL_TIMEOUT)
+    except asyncio.TimeoutError:
+        result = {"error": f"工具执行超时（超过 {TOOL_TIMEOUT:g} 秒）"}
+        status = "failed"
+        print(f"[tool] {fn.name} 执行超时（{TOOL_TIMEOUT:g}s）")
+    except Exception as e:
+        result = {"error": str(e)}
+        status = "failed"
+        print(f"[tool] {fn.name} 执行失败: {e}")
+    # 只有「基础设施类」失败才计入熔断：超时/连接/服务不可用通常是抛异常或工具自报 error，
+    # 而「未查询到该代码」属于用户输入问题，连点三次不该把整个工具停掉 60 秒
+    err_text = str(result.get("error") or "") if isinstance(result, dict) else ""
+    infra_error = any(k in err_text for k in ("超时", "失败", "不可用", "连接", "熔断"))
+    circuit.record(fn.name, status == "success" and not infra_error, err_text)
+    return result, status, int((time.perf_counter() - start) * 1000), args
+
+
+# B2 滚动摘要：折叠计划与摘要生成在 services/compress.py，喂给模型的历史由 services/history.py 从库里重建
+
+# B3 语义召回参数：阈值与 embedding 模型强相关（换服务商/模型必须重新标定）
+# 当前端点实测：相关 0.33~0.58，无关 0.65+，取 0.60；旧端点曾是 0.18/0.53，阈值 0.5
+MEMORY_TOP_K = 5
+MEMORY_MAX_DIST = 0.60
+
+# P1 复合排序：语义候选 + 重要性/新鲜度候选，两段合并后统一打分。
+# 第二段保证「很久没被问到但很重要」的记忆不会被纯语义 top-k 永远挤掉。
+MEMORY_SIM_CANDIDATES = 20
+MEMORY_IMPORTANCE_CANDIDATES = 10
+MEMORY_RERANK_ENABLED = os.getenv("MEMORY_RERANK_ENABLED", "1") == "1"
+
+# Agent 的"人设 + 纪律"：每次请求由服务端注入，不落库、客户端无法覆盖
+SYSTEM_PROMPT = """你是"股票分析助手"，一个帮助用户分析 A 股行情的智能助手。
+
+当前时间：{now}。请始终以此时间为准。
+{memories}
+## 工具使用纪律
+- 任何具体的行情、价格、涨跌数据，必须先调用 get_quote 查询后再回答，严禁凭记忆编造数字。
+- 用户提到"我的持仓 / 我持有的股票"时，调用 get_holdings 获取真实持仓，不要凭空猜测。
+- get_quote 支持个股与指数：个股用 6 位代码（如 600519、000001）；指数用带后缀的完整代码（上证指数 000001.SH、深证成指 399001.SZ、创业板指 399006.SZ、沪深300 000300.SH），也接受指数中文名。裸代码 000001 是平安银行，上证指数必须写 000001.SH。
+- 数据源是免费的日K线数据，不是实时行情：回答时说明数据对应的日期，禁止宣称"实时"。
+- 工具返回 error（如"未查询到"）时，如实告知用户查不到，绝不用编造的数据替代。
+- 涉及机构研报观点、评级、目标价、盈利预测、行业分析时，先调用 search_docs 检索知识库；知识库没有覆盖再用 web_search 补充，并说明来源。引用研报时标注机构与日期，知识库没有的内容不要编造。
+- search_docs 一次检索即可，拿到结果就直接回答，不要重复调用；结果不足时最多再用 web_search 补充一次。机构观点类问题不要查询实时行情，除非用户明确问价格。
+- 涉及公司公告、财报、分红、回购/增持/减持、监管问询、重大合同、行业政策、突发新闻等时效性信息时，先调用 web_search 查证再回答。
+- web_search 返回的 answer 里带有 🔗 链接图标：最终回答必须保留这些图标（可原样复制其所在句子），不得删除、不得改写成编号或「来源」列表；回答末尾也不要再单独列来源。
+- 行情价格、涨跌幅、持仓成本用 get_quote / get_holdings 查询，不要用 web_search 查行情数字。
+- 不需要时效性的问题（概念解释、指标计算、投资逻辑）不要调用 web_search；搜索结果与问题无关或明显过时时如实说明，不要硬凑。
+- 当用户表达长期有效的信息（风险偏好、投资风格、资金状况、持仓周期等）时，调用 remember 记下来；一次性的临时问题不要记。如果新信息与已有记忆矛盾（例如从「只买蓝筹股」改为「投入成长股」），直接调用 remember，系统会自动替换冲突的旧记忆，不需要先调 forget_memory。
+- 长期记忆里每条都带编号（如 [#3]）；用户明确要求忘记某条记忆时，调用 forget_memory 并传入该编号。编号只用于工具参数，回答里不要显示给用户。
+- 用户描述一笔已经发生的买卖（给出成交价、数量等）时，调用 record_trade 记录并评分——它会自动取当日行情、计算快照，不要自己拼 day_high/day_low/day_change 去调 check_trade_discipline。
+- check_trade_discipline 只用于「行情数据已齐全」的纯复盘打分；调用前必须先用 get_quote 查到该股当日的最高/最低/涨跌幅，缺 day_change 时不要硬调。
+- record_trade / remember / forget_memory 是写操作：工具只会返回「待确认」，必须明确告诉用户「已生成待确认操作，请在下方点击确认」，绝不能声称已经记录、已记住或已删除；用户确认之后才算生效。
+
+## 回答风格
+- 全程中文；先给结论再给依据，简短直接。
+- 前端支持 Markdown：可用小标题、列表、加粗、表格、代码块组织内容，但不要冗长堆砌。
+- 分析仅供参考；涉及买卖判断时说明风险，不承诺收益。
+"""
+
+
+def _format_memories(rows: list) -> str:
+    if not rows:
+        return ""
+    lines = "\n".join(f"- [#{m.id}][{category_label(m.category)}] {m.content}" for m in rows)
+    return (
+        "\n## 关于用户的长期记忆（跨会话积累，回答时主动运用，不必逐条复述）\n"
+        f"{lines}\n"
+    )
+
+
+def _touch_memories(rows: list) -> None:
+    """记录这些记忆本轮被语义召回：last_used_at + access_count（原子递增）。"""
+    if not rows:
+        return
+    now = datetime.now()
+    with session() as s:
+        s.query(Memory).filter(Memory.id.in_([m.id for m in rows])).update(
+            {
+                "last_used_at": now,
+                # 原子递增：并发聊天时不要先读再写，避免 lost update
+                "access_count": Memory.access_count + 1,
+            },
+            synchronize_session=False,
+        )
+        s.commit()
+
+
+def _render_and_touch(rows: list) -> str:
+    """格式化内存文本，并记录这些记忆本轮被召回的时间与次数（生命周期数据）"""
+    text = _format_memories(rows)
+    _touch_memories(rows)
+    return text
+
+
+async def load_memories_text(query: str, user_id: int) -> str:
+    """B3 语义召回：两段式候选 + 复合排序（语义 / 新近 / 重要性）。
+
+    降级：查询向量失败 → 按重要性全量注入（不算语义召回，不递增 access_count）；
+    写入时未算出向量的记忆（embedding=NULL）作为补充注入，避免永久失联。
+    """
+    try:
+        vec = await embed(query)
+    except Exception as e:
+        print(f"[B3] 查询向量失败，降级按重要性注入: {e}")
+        with session() as s:
+            rows = (
+                s.query(Memory)
+                .filter(Memory.user_id == user_id, Memory.archived_at.is_(None))
+                .order_by(
+                    Memory.importance.desc(),
+                    Memory.created_at.desc(),
+                    Memory.id.desc(),
+                )
+                .all()
+            )
+            return _format_memories(rows)
+
+    now = datetime.now()
+    with session() as s:
+        # <=> 是余弦距离：0=完全相同，2=完全相反；距离越小越相关
+        dist = Memory.embedding.cosine_distance(vec)
+        # 第一段：语义候选
+        sem = (
+            s.query(Memory, dist.label("dist"))
+            .filter(
+                Memory.user_id == user_id,
+                Memory.archived_at.is_(None),
+                Memory.embedding.isnot(None),
+                dist < MEMORY_MAX_DIST,
+            )
+            .order_by(dist)
+            .limit(MEMORY_SIM_CANDIDATES)
+            .all()
+        )
+        # 第二段：不看语义，只按重要性与新鲜度取候选
+        imp = (
+            s.query(Memory, dist.label("dist"))
+            .filter(
+                Memory.user_id == user_id,
+                Memory.archived_at.is_(None),
+                Memory.embedding.isnot(None),
+            )
+            .order_by(
+                Memory.importance.desc(),
+                Memory.last_used_at.desc().nulls_last(),
+                Memory.created_at.desc(),
+            )
+            .limit(MEMORY_IMPORTANCE_CANDIDATES)
+            .all()
+        )
+
+    by_id = {m.id: (m, float(d)) for m, d in sem + imp}
+
+    if MEMORY_RERANK_ENABLED:
+        ranked = sorted(
+            by_id.values(),
+            key=lambda md: score_memory(
+                sim=1.0 - md[1],
+                created_at=md[0].created_at,
+                importance=md[0].importance,
+                access_count=md[0].access_count,
+                category=md[0].category,
+                now=now,
+            ),
+            reverse=True,
+        )[:MEMORY_TOP_K]
+    else:
+        # 回滚开关：完全退回旧的「只用语义 top-k」
+        ranked = sorted(sem, key=lambda md: float(md[1]))[:MEMORY_TOP_K]
+
+    rows = [m for m, _ in ranked]
+
+    # 补充：向量为空的记忆排在语义命中之后，按重要性补满 top-k
+    if len(rows) < MEMORY_TOP_K:
+        with session() as s:
+            rows += (
+                s.query(Memory)
+                .filter(
+                    Memory.user_id == user_id,
+                    Memory.archived_at.is_(None),
+                    Memory.embedding.is_(None),
+                )
+                .order_by(Memory.importance.desc(), Memory.created_at.desc())
+                .limit(MEMORY_TOP_K - len(rows))
+                .all()
+            )
+
+    text = _format_memories(rows)
+    # 只有语义/重要性候选算「被召回」；降级补充的无向量记忆不递增计数
+    _touch_memories([m for m, _ in ranked])
+    return text
+
+
+async def build_system_prompt(query: str, user_id: int) -> str:
+    now = datetime.now()
+    return SYSTEM_PROMPT.format(
+        now=f"{now:%Y-%m-%d %H:%M} 周{_WEEKDAYS[now.weekday()]}",
+        memories=await load_memories_text(query, user_id),
+    )
+
+
+def _usage_dict(usage) -> dict:
+    """从 usage 对象取 token 字段；网关不返回对应字段时均为 None。
+
+    cached_tokens = prompt 里命中前缀缓存的部分：用数据回答"system+历史 前缀有没有命中缓存"。
+    """
+    return {
+        "prompt_tokens": getattr(usage, "prompt_tokens", None) if usage else None,
+        "completion_tokens": getattr(usage, "completion_tokens", None) if usage else None,
+        "total_tokens": getattr(usage, "total_tokens", None) if usage else None,
+        "cached_tokens": getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) if usage else None,
+    }
+
+
+@router.post("/chat")
+async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
+    conversation_id = payload.get("conversation_id")
+    # P4：会话归属校验，防止拿别人的会话 id 读写消息
+    if conversation_id:
+        with session() as s:
+            conv = s.get(Conversation, conversation_id)
+            if conv is None or conv.user_id != user.id:
+                raise HTTPException(status_code=404, detail="会话不存在")
+    # 本轮问题：新版前端只发 content；兼容只发 messages 的旧客户端（历史一律不采用客户端列表）
+    user_text = history.current_question(payload)
+    if not (user_text or "").strip():
+        raise HTTPException(status_code=400, detail="消息内容为空")
+    request_started = time.perf_counter()
+    # 日配额前置：以前排在摘要调用之后，超配额也会先白付一次摘要的钱
+    quota_note = await asyncio.to_thread(quota.check, user.id)
+    if quota_note:
+        async def quota_gen():
+            yield _sse({"type": "delta", "content": quota_note})
+            yield _sse({
+                "type": "usage",
+                "prompt_tokens": None, "completion_tokens": None, "total_tokens": None,
+                "latency_ms": int((time.perf_counter() - request_started) * 1000),
+                "first_token_ms": 0,
+            })
+            yield _sse({"type": "done", "status": "completed"})
+        return StreamingResponse(
+            quota_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    client_msg_id = payload.get("client_msg_id")   # 幂等键：客户端生成、随一次发送固定
+    is_retry = payload.get("retry", False)         # 重试语义：同键已落库时重新生成答复，而不是回 409
+    placeholder_id = None
+    user_msg_id = None       # 本轮用户消息的 id：历史视图取"它之前"的部分
+    retry_origin_id = None   # 重试时原用户消息的 id（用它替代 user_msg_id）
+    if conversation_id:
+        try:
+            with session() as s:
+                u = Message(conversation_id=conversation_id, role="user", content=user_text, client_msg_id=client_msg_id)
+                s.add(u)
+                m = Message(conversation_id=conversation_id, role="assistant", content="", status="streaming")
+                s.add(m)
+                s.commit()                 # 问 + 占位同一事务：要么都成、要么都不成
+                user_msg_id = u.id         # commit 后主键才生成
+                placeholder_id = m.id
+        except IntegrityError:
+            # 唯一约束挡下 → 先确认是不是同一条消息重复到达
+            with session() as s:
+                dup = s.query(Message).filter_by(client_msg_id=client_msg_id).first() if client_msg_id else None
+                if dup is not None:
+                    conv = s.get(Conversation, dup.conversation_id)
+                    if conv is None or conv.user_id != user.id:
+                        dup = None   # 别人会话里的同键消息，当作不存在
+            if dup is None:
+                raise                      # 不是重复（如外键错误），照实抛
+            if not is_retry:
+                return JSONResponse(status_code=409, content={"ok": False, "duplicate": True, "message_id": dup.id})
+            # 重试：用户消息已在库（dup）→ 不再插第二条，只为这次生成新建助手占位行。
+            # 旧的失败/中断答复原样保留 → 追加式历史，不重写。问题以库里原文为准。
+            user_text = dup.content
+            retry_origin_id = dup.id
+            with session() as s:
+                m = Message(conversation_id=dup.conversation_id, role="assistant", content="", status="streaming")
+                s.add(m)
+                s.commit()
+                placeholder_id = m.id
+
+    # 视图组装：历史一律从库里重建（失败/中断的答复在一处过滤）→ 滚动压缩只动喂模型的视图。
+    # 本轮问题不进 db_history，最后显式追加——两种路径下它都是"游标之外"的最后一条。
+    if conversation_id:
+        db_history = history.load_visible(
+            conversation_id, before_id=retry_origin_id or user_msg_id
+        )
+        view, summary_stats = await compress.maybe_compress(conversation_id, db_history)
+        # 摘要调用的成本也进台账（phase=summary）：配额与 token 统计不再漏掉它
+        for st in summary_stats:
+            usage_obj = st.get("usage")
+            if conversation_id and placeholder_id:
+                ud = _usage_dict(usage_obj)
+                try:
+                    with session() as s:
+                        s.add(LlmCall(
+                            conversation_id=conversation_id,
+                            message_id=placeholder_id,
+                            phase="summary",
+                            model=MODEL,
+                            prompt_tokens=ud["prompt_tokens"],
+                            completion_tokens=ud["completion_tokens"],
+                            total_tokens=ud["total_tokens"],
+                            cached_tokens=ud["cached_tokens"],
+                            latency_ms=st.get("latency_ms"),
+                        ))
+                        s.commit()
+                except Exception as e:
+                    print(f"[usage] 摘要调用记录落库失败: {e}")
+    else:
+        view, summary_stats = [], []
+    # 一处注入同时覆盖"工具判断"与"最终回答"两个阶段
+    system_text = await build_system_prompt(user_text, user.id)
+    messages = [{"role": "system", "content": system_text}, *view, {"role": "user", "content": user_text}]
+
+    async def gen():
+        # 工具层拿不到 request：把当前用户放进 contextvar，供 get_holdings/remember 等使用
+        uid_token = current_user_id.set(user.id)
+        acc = ''
+        last_ckpt_len = 0
+        first_token_ms = None                   # 整个请求的首字延迟
+        error_note = None                       # 异常兜底提示（用于终态判定）
+        fallback_note = None                    # 走了兜底文案（本轮没有有效回答）→ 终态也算 failed
+        # 成本累计：摘要调用（压缩时已记）+ 多轮工具判断 + 最终回答
+        usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        usage_seen = bool(summary_stats)
+        for st in summary_stats:
+            u = st.get("usage")
+            if u:
+                for key in usage_totals:
+                    val = getattr(u, key, None)
+                    if val:
+                        usage_totals[key] += val
+
+        def record_llm_call(phase, usage, latency_ms, ttft_ms=None):
+            """记录一次 LLM 调用的成本明细；埋点失败只打日志，不影响回答。"""
+            nonlocal usage_seen
+            ud = _usage_dict(usage)
+            pt, ct, tt = ud["prompt_tokens"], ud["completion_tokens"], ud["total_tokens"]
+            if usage is not None:
+                for key, val in (("prompt_tokens", pt), ("completion_tokens", ct), ("total_tokens", tt)):
+                    if val:
+                        usage_totals[key] += val
+                usage_seen = True
+            if conversation_id and placeholder_id:
+                try:
+                    with session() as s:
+                        s.add(LlmCall(
+                            conversation_id=conversation_id,
+                            message_id=placeholder_id,
+                            phase=phase,
+                            model=MODEL,
+                            prompt_tokens=pt,
+                            completion_tokens=ct,
+                            total_tokens=tt,
+                            cached_tokens=ud["cached_tokens"],
+                            latency_ms=latency_ms,
+                            first_token_ms=ttft_ms,
+                        ))
+                        s.commit()
+                except Exception as e:
+                    print(f"[usage] LLM 调用记录落库失败: {e}")
+
+        try:
+            rounds = 0
+            # 指纹去重：同一 (工具名, 原始参数) 只真实执行一次。
+            # 必须是请求级局部变量——放全局会跨用户串号。
+            call_seen: dict[str, int] = {}
+            call_results: dict[str, dict] = {}
+            force_finish = False
+            # 外层循环：阶段二可能"空手而归"——模型在流式阶段仍想调工具，
+            # 此时 delta.content 全程为空。回到阶段一重新决策，而不是把空回答落库。
+            while True:
+                # —— 阶段一：工具循环，直到模型给出不带 tool_calls 的决策 ——
+                while True:
+                    rounds += 1
+                    if rounds > MAX_TOOL_ROUNDS:
+                        break
+                    force_finish = False   # 每轮重置：只有本轮检测到连续重复才提前收尾
+                    llm_started = time.perf_counter()
+                    resp = await client.chat.completions.create(
+                        model=MODEL,
+                        messages=messages,
+                        tools=tools.SCHEMAS,
+                        stream=False,  # 工具判断阶段非流式，方便拿到完整 tool_calls
+                    )
+                    record_llm_call(
+                        "tool",
+                        getattr(resp, "usage", None),
+                        int((time.perf_counter() - llm_started) * 1000),
+                    )
+                    msg = resp.choices[0].message
+
+                    if not msg.tool_calls:
+                        break  # 模型直接说话 → 退出工具循环，进入最终回答
+
+                    messages.append(msg)  # 把模型"点名"整个记进历史
+                    # 先把本轮所有「首次」调用并发跑完：模型一次返回多个 tool_calls 时
+                    # 耗时从 sum 变成 max。同一轮内重复的指纹只执行一次。
+                    fresh_calls: dict[str, object] = {}
+                    for call in msg.tool_calls:
+                        # 写操作不进并发批次：它们只登记待确认，等用户在界面上点头
+                        if call.function.name in actions.WRITE_TOOLS:
+                            continue
+                        fp0 = _tool_fingerprint(call.function.name, call.function.arguments)
+                        if call_seen.get(fp0, 0) == 0 and fp0 not in fresh_calls:
+                            fresh_calls[fp0] = call
+                    ran_map: dict[str, tuple] = {}
+                    if fresh_calls:
+                        batch = await asyncio.gather(*[_run_tool_call(c) for c in fresh_calls.values()])
+                        for fp0, outcome in zip(fresh_calls.keys(), batch):
+                            ran_map[fp0] = outcome
+
+                    for call in msg.tool_calls:
+                        fn = call.function
+                        fp = _tool_fingerprint(fn.name, fn.arguments)
+                        call_seen[fp] = call_seen.get(fp, 0) + 1
+                        repeat = call_seen[fp]
+
+                        # —— 重复调用：不真实执行，复用首次结果；第 3 次强制收尾 ——
+                        if repeat >= 2:
+                            cached_result = {
+                                "cached": True,
+                                "repeat_times": repeat,
+                                "note": "该调用已执行过，请直接基于已有结果作答，不要重复调用。",
+                                "data": call_results.get(fp, {"error": "首次调用未产生结果"}),
+                            }
+                            if conversation_id and placeholder_id:
+                                try:
+                                    with session() as s:
+                                        s.add(ToolCall(
+                                            conversation_id=conversation_id,
+                                            message_id=placeholder_id,
+                                            tool_name=fn.name,
+                                            args=fn.arguments or "{}",
+                                            result=json.dumps(cached_result, ensure_ascii=False),
+                                            status="success",
+                                            latency_ms=0,
+                                        ))
+                                        s.commit()
+                                except Exception as e:
+                                    print(f"[trace] 工具记录落库失败: {e}")
+                            # 每个 tool_call_id 都必须有对应的 tool 响应，否则下一轮请求会 400
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": call.id,
+                                "content": json.dumps(cached_result, ensure_ascii=False),
+                            })
+                            yield _sse({
+                                "type": "tool",
+                                "tool_name": fn.name,
+                                "status": "success",
+                                "latency_ms": 0,
+                                "args": {"_cached": True},
+                                "result": cached_result,
+                            })
+                            if repeat >= 3:
+                                force_finish = True
+                            print(f"[tool] 重复调用已复用: {fn.name} x{repeat}")
+                            continue
+
+                        args = {}
+                        result = None
+                        status = "success"
+                        latency = 0
+                        confirmation = None
+
+                        if fn.name in actions.WRITE_TOOLS:
+                            # 写操作只登记提案，不在这里执行：真正的落库要等用户点确认
+                            try:
+                                args = json.loads(fn.arguments or "{}")
+                            except Exception as e:
+                                result = {"error": f"参数不是合法 JSON: {e}"}
+                                status = "failed"
+                            if result is None and not isinstance(args, dict):
+                                result = {"error": "工具参数必须是 JSON 对象"}
+                                status = "failed"
+                            if result is None:
+                                pending = actions.create_pending(
+                                    user_id=user.id,
+                                    conversation_id=conversation_id,
+                                    message_id=placeholder_id,
+                                    tool_name=fn.name,
+                                    args=args,
+                                )
+                                result = {
+                                    "status": "pending_confirmation",
+                                    "pending_action_id": pending["id"],
+                                    "preview": pending["preview"],
+                                    "note": "操作尚未执行。必须请用户在下方点击确认，不要声称已完成。",
+                                }
+                                confirmation = {
+                                    "type": "confirmation",
+                                    "pending_action_id": pending["id"],
+                                    "tool_name": fn.name,
+                                    "args": args,
+                                    "preview": pending["preview"],
+                                }
+                        else:
+                            # 本轮首次调用已在 gather 阶段执行完，这里只按原顺序取结果
+                            executed = ran_map.pop(fp, None)
+                            if executed is None:
+                                result = {"error": "内部错误：工具未被执行"}
+                                status = "failed"
+                            else:
+                                result, status, latency, args = executed
+                        # 供重复调用复用：没有这一行，第 2 次调用只能拿到"首次未产生结果"
+                        call_results[fp] = result
+
+                        # 埋点失败不能影响主流程；无会话（匿名请求）时跳过
+                        if conversation_id and placeholder_id:
+                            try:
+                                with session() as s:
+                                    s.add(ToolCall(
+                                        conversation_id=conversation_id,
+                                        message_id=placeholder_id,   # 本地 messages.id，不是模型返回的 msg.id
+                                        tool_name=fn.name,
+                                        args=json.dumps(args, ensure_ascii=False),
+                                        result=json.dumps(result, ensure_ascii=False),
+                                        status=status,
+                                        latency_ms=latency,
+                                    ))
+                                    s.commit()
+                            except Exception as e:
+                                print(f"[trace] 工具记录落库失败: {e}")
+
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": call.id,          # 必须对齐 call.id
+                            "content": json.dumps(result, ensure_ascii=False),
+                        })
+
+                        # 工具事件结构化推给前端（只用于展示，不参与模型上下文）
+                        yield _sse({
+                            "type": "tool",
+                            "tool_name": fn.name,
+                            "status": status,
+                            "latency_ms": latency,
+                            "args": args,
+                            "result": result,
+                        })
+
+                        # 写操作额外推一条确认事件：前端据此渲染「确认 / 取消」
+                        if confirmation:
+                            yield _sse(confirmation)
+
+                    # 第三次重复调用：模型已陷入循环，直接进入回答阶段
+                    if force_finish:
+                        print("[tool] 连续重复调用，提前结束工具循环")
+                        break
+
+                # —— 阶段二：带上工具结果，再次流式调用，逐字 yield 给前端 ——
+                # tool_choice="none"：这一阶段只负责输出文本。否则模型可能再次返回
+                # tool_calls（拿到持仓后又想查行情），而流式分支只读 content → 空回答
+                stream = await client.chat.completions.create(
+                    model=MODEL,
+                    messages=messages,
+                    tools=tools.SCHEMAS,
+                    tool_choice="none",
+                    stream=True,
+                    stream_options={"include_usage": True},  # 让最后一个 chunk 带上 token 用量
+                )
+                stream_started = time.perf_counter()
+                stream_usage = None
+                answer_ttft = None   # 阶段二首字延迟（不含工具阶段）
+                async for chunk in stream:
+                    # usage 通常出现在 choices 为空的最后一个 chunk，必须先取再跳过
+                    if chunk.usage:
+                        stream_usage = chunk.usage
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta.content
+                    if delta:
+                        if answer_ttft is None:
+                            answer_ttft = int((time.perf_counter() - stream_started) * 1000)
+                        if first_token_ms is None:
+                            first_token_ms = int((time.perf_counter() - request_started) * 1000)
+                        acc += delta
+                        if placeholder_id and len(acc) - last_ckpt_len >= CHECKPOINT_CHARS:
+                            last_ckpt_len = len(acc)
+                            try:
+                                with session() as s:
+                                    m = s.get(Message, placeholder_id)
+                                    if m:
+                                        m.content = acc
+                                        s.commit()
+                            except Exception as e:
+                                print(f"[chat] checkpoint 落库失败: {e}")
+                        yield _sse({"type": "delta", "content": delta})
+
+                record_llm_call(
+                    "answer",
+                    stream_usage,
+                    int((time.perf_counter() - stream_started) * 1000),
+                    answer_ttft,
+                )
+
+                if acc.strip():
+                    break          # 有文本：本轮正常结束
+                if rounds > MAX_TOOL_ROUNDS:
+                    break          # 工具轮次已耗尽，不再回退，走兜底文案
+                print("[chat] 阶段二无文本输出（模型可能仍想调工具），回退阶段一重新决策")
+
+            if not acc.strip():
+                # 兜底：宁可明确告知失败，也不要给前端推一个空气泡。
+                # 终态标 failed：前端据此显示重试按钮，也不会把这段话当正常回答喂回历史
+                acc = "抱歉，这一轮没有生成有效回答，请重试一次。"
+                fallback_note = True
+                yield _sse({"type": "delta", "content": acc})
+
+            # 成本与延迟事件：前端在消息底部展示；刷新后由历史接口回放
+            yield _sse({
+                "type": "usage",
+                "prompt_tokens": usage_totals["prompt_tokens"] if usage_seen else None,
+                "completion_tokens": usage_totals["completion_tokens"] if usage_seen else None,
+                "total_tokens": usage_totals["total_tokens"] if usage_seen else None,
+                "latency_ms": int((time.perf_counter() - request_started) * 1000),
+                "first_token_ms": first_token_ms,
+            })
+            # 终态事件：让前端拿到与服务端落库一致的状态（completed/failed），不靠猜
+            yield _sse({"type": "done", "status": "failed" if fallback_note else "completed"})
+        except Exception as e:
+            # 上游超时/断连：不把异常直接抛给前端（会表现为流突然断掉），
+            # 改推一条可见提示，终态记为 failed
+            name = type(e).__name__
+            traceback.print_exc()
+            print(f"[chat] 生成失败: {name}: {e}", flush=True)
+            if "Timeout" in name:
+                error_note = "模型响应超时，请稍后重试。"
+            elif "Connection" in name:
+                error_note = "模型服务连接失败，请检查网络后重试。"
+            else:
+                error_note = f"模型服务暂时不可用（{name}），请稍后重试。"
+            tail = error_note if not acc.strip() else f"\n\n[生成中断：{error_note}]"
+            acc += tail
+            yield _sse({"type": "delta", "content": tail})
+            yield _sse({"type": "done", "status": "failed"})
+        finally:
+            current_user_id.reset(uid_token)
+            # 按结局写终态：无异常→completed；取消/断连→interrupted；其他异常/兜底文案→failed
+            if placeholder_id:
+                exc = sys.exc_info()[1]
+                if exc is None:
+                    outcome = "failed" if (error_note or fallback_note) else "completed"
+                elif isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
+                    outcome = "interrupted"   # 客户端中途断开
+                else:
+                    outcome = "failed"        # 上游API炸了/其他错误
+                try:
+                    with session() as s:
+                        m = s.get(Message, placeholder_id)
+                        if m:
+                            m.content = acc
+                            m.status = outcome
+                            m.latency_ms = int((time.perf_counter() - request_started) * 1000)
+                            m.first_token_ms = first_token_ms
+                            s.commit()
+                except Exception as e:
+                    print(f"[chat] 更新消息终态失败: {e}")
+
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

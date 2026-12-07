@@ -1,0 +1,486 @@
+[
+  {
+    "id": "rag-001",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "中际旭创 千亿营收加速兑现 全球光模块龙头地位稳固",
+    "expect_doc_ids": [
+      28
+    ],
+    "note": "原标题：千亿营收加速兑现，全球光模块龙头地位稳固"
+  },
+  {
+    "id": "rag-002",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《药明康德:自愿性公告》证券代码：603259证券简",
+    "expect_doc_ids": [
+      5
+    ],
+    "note": "原标题：药明康德:自愿性公告"
+  },
+  {
+    "id": "rag-003",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "新易盛 看好后续1.6T产能释放带来利润增长 1Q物料与汇兑承压",
+    "expect_doc_ids": [
+      16
+    ],
+    "note": "原标题：1Q物料与汇兑承压，看好后续1.6T产能释放带来利润增长"
+  },
+  {
+    "id": "rag-004",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "新易盛 关于公司近期生产经营情况的公告 新易盛",
+    "expect_doc_ids": [
+      19
+    ],
+    "note": "原标题：新易盛:关于公司近期生产经营情况的公告"
+  },
+  {
+    "id": "rag-005",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《新易盛:关于公司回购股份事项的公告》证券代码：30",
+    "expect_doc_ids": [
+      20
+    ],
+    "note": "原标题：新易盛:关于公司回购股份事项的公告"
+  },
+  {
+    "id": "rag-006",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "中际旭创 中际旭创 关于回购公司股份的进展公告",
+    "expect_doc_ids": [
+      40
+    ],
+    "note": "原标题：中际旭创:关于回购公司股份的进展公告"
+  },
+  {
+    "id": "rag-007",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "普冉股份 “存储+”与“存储x”业务齐头并进 “存储”",
+    "expect_doc_ids": [
+      64
+    ],
+    "note": "原标题：“存储”、“存储+”与“存储x”业务齐头并进"
+  },
+  {
+    "id": "rag-008",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《无源光器件高速增长，产品结构优化驱动盈利提升》天孚",
+    "expect_doc_ids": [
+      54
+    ],
+    "note": "原标题：无源光器件高速增长，产品结构优化驱动盈利提升"
+  },
+  {
+    "id": "rag-009",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "天孚通信 天孚通信 关于回购公司股份进展的公告",
+    "expect_doc_ids": [
+      57
+    ],
+    "note": "原标题：天孚通信:关于回购公司股份进展的公告"
+  },
+  {
+    "id": "rag-010",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 新易盛 关于回购公司股份的进展公告",
+    "expect_doc_ids": [
+      21
+    ],
+    "note": "原标题：新易盛:关于回购公司股份的进展公告"
+  },
+  {
+    "id": "rag-011",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《中际旭创:关于首次回购公司股份的公告》证券代码：3",
+    "expect_doc_ids": [
+      43
+    ],
+    "note": "原标题：中际旭创:关于首次回购公司股份的公告"
+  },
+  {
+    "id": "rag-012",
+    "tag": "行业策略",
+    "difficulty": "medium",
+    "query": "新易盛 盈利能力继续维持行业领先水平 1.6T环比上量将加快",
+    "expect_doc_ids": [
+      15
+    ],
+    "note": "原标题：1.6T环比上量将加快，盈利能力继续维持行业领先水平"
+  },
+  {
+    "id": "rag-013",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "华康洁净 电子洁净新势力",
+    "expect_doc_ids": [
+      3
+    ],
+    "note": "原标题：电子洁净新势力"
+  },
+  {
+    "id": "rag-014",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 新易盛 关于回购公司股份的进展公告",
+    "expect_doc_ids": [
+      17
+    ],
+    "note": "原标题：新易盛:关于回购公司股份的进展公告"
+  },
+  {
+    "id": "rag-015",
+    "tag": "财报点评",
+    "difficulty": "medium",
+    "query": "《2026年三季报点评：Q3业绩稳步增长，产能扩张与",
+    "expect_doc_ids": [
+      32
+    ],
+    "note": "原标题：2026年三季报点评：Q3业绩稳步增长，产能扩张与回购注销彰显成长信心"
+  },
+  {
+    "id": "rag-016",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "中际旭创 H股公告(翌日披露报表) 中际旭创",
+    "expect_doc_ids": [
+      37
+    ],
+    "note": "原标题：中际旭创:H股公告(翌日披露报表)"
+  },
+  {
+    "id": "rag-017",
+    "tag": "财报点评",
+    "difficulty": "medium",
+    "query": "新易盛 交付节奏扰动业绩 关注1.6T放量",
+    "expect_doc_ids": [
+      8
+    ],
+    "note": "原标题：交付节奏扰动业绩，关注1.6T放量"
+  },
+  {
+    "id": "rag-018",
+    "tag": "财报点评",
+    "difficulty": "medium",
+    "query": "《公司信息更新报告：Q2业绩亮眼，NPO助力开启成长",
+    "expect_doc_ids": [
+      12
+    ],
+    "note": "原标题：公司信息更新报告：Q2业绩亮眼，NPO助力开启成长新曲线"
+  },
+  {
+    "id": "rag-019",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 二季度利润回归高速增长轨道 高速光模块市场份额预计快速提升",
+    "expect_doc_ids": [
+      14
+    ],
+    "note": "原标题：二季度利润回归高速增长轨道，高速光模块市场份额预计快速提升"
+  },
+  {
+    "id": "rag-020",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "中际旭创 全栈技术卡位下一代光互连 代际迭代持续领跑",
+    "expect_doc_ids": [
+      33
+    ],
+    "note": "原标题：代际迭代持续领跑，全栈技术卡位下一代光互连"
+  },
+  {
+    "id": "rag-021",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 新易盛 第五届董事会第十九次会议决议公告",
+    "expect_doc_ids": [
+      23
+    ],
+    "note": "原标题：新易盛:第五届董事会第十九次会议决议公告"
+  },
+  {
+    "id": "rag-022",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "中际旭创 北京中银(苏州)律师事务所关于公司2026年第三次临时股东会之法律意见书 中际旭创",
+    "expect_doc_ids": [
+      45
+    ],
+    "note": "原标题：中际旭创:北京中银(苏州)律师事务所关于公司2026年第三次临时股东会之法律意见书"
+  },
+  {
+    "id": "rag-023",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "新易盛 NPO产业发展加速 光模块产业持续受益",
+    "expect_doc_ids": [
+      9
+    ],
+    "note": "原标题：NPO产业发展加速，光模块产业持续受益"
+  },
+  {
+    "id": "rag-024",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 新易盛 关于变更投资者联系电话的公告",
+    "expect_doc_ids": [
+      18
+    ],
+    "note": "原标题：新易盛:关于变更投资者联系电话的公告"
+  },
+  {
+    "id": "rag-025",
+    "tag": "财报点评",
+    "difficulty": "medium",
+    "query": "中际旭创 产能扩张与回购注销彰显成长信心 2026年三季报点评 Q3业绩稳步增长",
+    "expect_doc_ids": [
+      32
+    ],
+    "note": "原标题：2026年三季报点评：Q3业绩稳步增长，产能扩张与回购注销彰显成长信心"
+  },
+  {
+    "id": "rag-026",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "新易盛 公司事件 供应链紧张逐步缓解 订单交付快速增长",
+    "expect_doc_ids": [
+      13
+    ],
+    "note": "原标题：公司事件点评报告：供应链紧张逐步缓解，订单交付快速增长"
+  },
+  {
+    "id": "rag-027",
+    "tag": "财报点评",
+    "difficulty": "easy",
+    "query": "天孚通信 2026年三季报点评 Q3盈利环比稳步提升 CPO/NPO双",
+    "expect_doc_ids": [
+      48
+    ],
+    "note": "原标题：2026年三季报点评：Q3盈利环比稳步提升，CPO/NPO双线布局卡位下一代增长"
+  },
+  {
+    "id": "rag-028",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "天孚通信 关于公司签订产业项目投资发展合作协议的公告 天孚通信",
+    "expect_doc_ids": [
+      58
+    ],
+    "note": "原标题：天孚通信:关于公司签订产业项目投资发展合作协议的公告"
+  },
+  {
+    "id": "rag-029",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "药明康德 药明康德 自愿性公告",
+    "expect_doc_ids": [
+      6
+    ],
+    "note": "原标题：药明康德:自愿性公告"
+  },
+  {
+    "id": "rag-030",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《新易盛:关于变更投资者联系电话的公告》证券代码：3",
+    "expect_doc_ids": [
+      18
+    ],
+    "note": "原标题：新易盛:关于变更投资者联系电话的公告"
+  },
+  {
+    "id": "rag-031",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "中际旭创 fundamentals tightness earnings",
+    "expect_doc_ids": [
+      29
+    ],
+    "note": "原标题：3Q26 earnings：Solid fundamentals amid supply chain tightness"
+  },
+  {
+    "id": "rag-032",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《中际旭创:H股公告(翌日披露报表)》翌日披露報表(",
+    "expect_doc_ids": [
+      41
+    ],
+    "note": "原标题：中际旭创:H股公告(翌日披露报表)"
+  },
+  {
+    "id": "rag-033",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "中际旭创 中际旭创 2026年第三次临时股东会决议公告",
+    "expect_doc_ids": [
+      44
+    ],
+    "note": "原标题：中际旭创:2026年第三次临时股东会决议公告"
+  },
+  {
+    "id": "rag-034",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《新易盛:关于回购公司股份的进展公告》证券代码：30",
+    "expect_doc_ids": [
+      21
+    ],
+    "note": "原标题：新易盛:关于回购公司股份的进展公告"
+  },
+  {
+    "id": "rag-035",
+    "tag": "财报点评",
+    "difficulty": "easy",
+    "query": "新易盛 公司事件 业绩阶段性承压 积极备货应对高增需求",
+    "expect_doc_ids": [
+      7
+    ],
+    "note": "原标题：公司事件点评报告：业绩阶段性承压，积极备货应对高增需求"
+  },
+  {
+    "id": "rag-036",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "中际旭创 高速产品放量支撑增长 新技术布局拓展空间",
+    "expect_doc_ids": [
+      31
+    ],
+    "note": "原标题：高速产品放量支撑增长，新技术布局拓展空间"
+  },
+  {
+    "id": "rag-037",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "中际旭创 中际旭创 H股公告(截至2026年11月30日止股份发行人的",
+    "expect_doc_ids": [
+      39
+    ],
+    "note": "原标题：中际旭创:H股公告(截至2026年11月30日止股份发行人的证券变动月报表)"
+  },
+  {
+    "id": "rag-038",
+    "tag": "个股深度",
+    "difficulty": "easy",
+    "query": "华康洁净 电子洁净新势力",
+    "expect_doc_ids": [
+      3
+    ],
+    "note": "原标题：电子洁净新势力"
+  },
+  {
+    "id": "rag-039",
+    "tag": "财报点评",
+    "difficulty": "medium",
+    "query": "天孚通信 前沿技术与全球化共筑长期成长 2026年半年报点评 半年业绩展现盈利韧性",
+    "expect_doc_ids": [
+      52
+    ],
+    "note": "原标题：2026年半年报点评：半年业绩展现盈利韧性，前沿技术与全球化共筑长期成长"
+  },
+  {
+    "id": "rag-040",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "《中际旭创:H股公告(翌日披露报表)》翌日披露報表(",
+    "expect_doc_ids": [
+      38
+    ],
+    "note": "原标题：中际旭创:H股公告(翌日披露报表)"
+  },
+  {
+    "id": "rag-041",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "天孚通信 关于调整董事会人数并修订《公司章程》及其附件的公告 天孚通信",
+    "expect_doc_ids": [
+      63
+    ],
+    "note": "原标题：天孚通信:关于调整董事会人数并修订《公司章程》及其附件的公告"
+  },
+  {
+    "id": "rag-042",
+    "tag": "个股深度",
+    "difficulty": "medium",
+    "query": "新易盛 关于回购股份事项前十名股东和前十名无限售条件股东持股情况的公告 新易盛",
+    "expect_doc_ids": [
+      25
+    ],
+    "note": "原标题：新易盛:关于回购股份事项前十名股东和前十名无限售条件股东持股情况的公告"
+  },
+  {
+    "id": "rag-neg-01",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "今天上海天气怎么样",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-02",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "红烧肉的家常做法",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-03",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "怎么用 Python 读取 CSV 文件",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-04",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "推荐几部科幻电影",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-05",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "北京到广州的高铁需要多久",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-06",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "如何给绿萝浇水",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-07",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "世界杯决赛是哪一天",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  },
+  {
+    "id": "rag-neg-08",
+    "tag": "否定例",
+    "difficulty": "negative",
+    "query": "Excel 里怎么冻结首行",
+    "expect_doc_ids": [],
+    "note": "期望召回为空：不该硬凑研报"
+  }
+]

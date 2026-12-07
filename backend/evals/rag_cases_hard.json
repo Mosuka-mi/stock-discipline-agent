@@ -1,0 +1,98 @@
+[
+  {
+    "id": "hard-01",
+    "tag": "跨文档对比",
+    "difficulty": "hard",
+    "query": "新易盛和中际旭创 1.6T 光模块进展谁更快",
+    "expect_doc_ids": [36, 11],
+    "note": "两侧各取最相关研报；任一命中即算通过，两侧都中说明对比能力好"
+  },
+  {
+    "id": "hard-02",
+    "tag": "跨文档对比",
+    "difficulty": "hard",
+    "query": "天孚通信和新易盛在CPO与NPO路线上分别怎么布局",
+    "expect_doc_ids": [53, 48],
+    "note": "天孚→CPO（53/48），新易盛→NPO；考跨公司路线区分"
+  },
+  {
+    "id": "hard-03",
+    "tag": "时间限定",
+    "difficulty": "hard",
+    "query": "中际旭创 2026年三季报 点评 Q3 业绩",
+    "expect_doc_ids": [32],
+    "note": "易与30（Q3业绩高增长）、34（三季度维持高速增长）混淆，只有32是「三季报点评」"
+  },
+  {
+    "id": "hard-04",
+    "tag": "时间限定",
+    "difficulty": "hard",
+    "query": "天孚通信 2026年中报 无源器件 增长",
+    "expect_doc_ids": [51],
+    "note": "易与52（半年报点评）、54（无源光器件）混淆"
+  },
+  {
+    "id": "hard-05",
+    "tag": "时间限定",
+    "difficulty": "hard",
+    "query": "新易盛 一季度 物料和汇兑 承压 对利润的影响",
+    "expect_doc_ids": [16],
+    "note": "1Q 与 Q2/Q3 多篇同题材，只有16是一季度"
+  },
+  {
+    "id": "hard-06",
+    "tag": "公告事实",
+    "difficulty": "hard",
+    "query": "中际旭创 首次回购公司股份 公告",
+    "expect_doc_ids": [43],
+    "note": "易与40（回购进展）、46（前十名股东）混淆"
+  },
+  {
+    "id": "hard-07",
+    "tag": "指标术语",
+    "difficulty": "hard",
+    "query": "天孚通信 卡位英伟达 CPO 核心供应商",
+    "expect_doc_ids": [53],
+    "note": "专有表述，考术语级匹配"
+  },
+  {
+    "id": "hard-08",
+    "tag": "公告事实",
+    "difficulty": "hard",
+    "query": "中际旭创 H股 截至2026年11月30日 证券变动月报表",
+    "expect_doc_ids": [39],
+    "note": "H股月报表与多篇翌日披露报表高度相似"
+  },
+  {
+    "id": "hard-09",
+    "tag": "公告事实",
+    "difficulty": "hard",
+    "query": "天孚通信 调整董事会人数 修订公司章程",
+    "expect_doc_ids": [63],
+    "note": "与61（董事会议事规则）、60（董事会决议）相邻"
+  },
+  {
+    "id": "hard-10",
+    "tag": "公告事实",
+    "difficulty": "hard",
+    "query": "新易盛 变更投资者联系电话",
+    "expect_doc_ids": [18],
+    "note": "低频事实，考精确命中"
+  },
+  {
+    "id": "hard-neg-01",
+    "tag": "边界负例",
+    "difficulty": "negative",
+    "query": "宁德时代 2026年三季报 业绩",
+    "expect_doc_ids": [],
+    "note": "库里没有该股票：期望不硬凑光模块研报。当前实现没有股票过滤，预计会失败——这正是要暴露的缺口"
+  },
+  {
+    "id": "hard-neg-02",
+    "tag": "边界负例",
+    "difficulty": "negative",
+    "query": "比亚迪 2026年8月 新能源汽车销量",
+    "expect_doc_ids": [],
+    "note": "同上，考跨行业误召回"
+  }
+]

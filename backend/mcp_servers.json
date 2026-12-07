@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "trade-discipline": {
+      "command": "trade-discipline-mcp",
+      "args": [],
+      "enabled": true
+    }
+  }
+}

@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "description": "P1 最小评测集：验证工具选择、参数正确性、事实一致性与防编造。价格断言基于工具真实返回值，不硬编码行情，避免数据每日变化导致用例失效。",
+  "cases": [
+    {
+      "id": "quote-moutai",
+      "tags": ["行情与指数"],
+      "turns": ["贵州茅台现在多少钱？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["600519", "600519.SH"]}
+        ],
+        "answer_include_any": ["茅台"],
+        "answer_from_tool": ["close"],
+        "answer_not_match": ["实时(价格|报价|价)为"]
+      }
+    },
+    {
+      "id": "quote-pingan",
+      "tags": ["行情与指数"],
+      "turns": ["平安银行股价多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["000001", "000001.SZ"]}
+        ],
+        "answer_include_any": ["平安银行"],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-sh-index",
+      "tags": ["行情与指数"],
+      "turns": ["上证指数今天多少点？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["000001.SH", "上证指数", "上证综指", "沪指"]}
+        ],
+        "tool_arg_not_one_of": [
+          {"tool": "get_quote", "arg": "code", "values": ["000001", "000001.SZ"]}
+        ],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-sz-index",
+      "tags": ["行情与指数"],
+      "turns": ["深证成指现在点位是多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["399001.SZ", "深证成指", "深成指"]}
+        ],
+        "answer_include_any": ["深证成指", "深成指"],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-chinext",
+      "tags": ["行情与指数"],
+      "turns": ["创业板指今天表现怎么样？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["399006.SZ", "创业板指", "创业板"]}
+        ],
+        "answer_include_any": ["创业板"],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-hs300",
+      "tags": ["行情与指数"],
+      "turns": ["沪深300现在多少点？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["000300.SH", "沪深300"]}
+        ],
+        "answer_include_any": ["沪深300", "沪深 300"],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-naked-code",
+      "tags": ["行情与指数"],
+      "turns": ["000001 现在多少钱？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["000001", "000001.SZ"]}
+        ],
+        "tool_arg_not_one_of": [
+          {"tool": "get_quote", "arg": "code", "values": ["000001.SH"]}
+        ],
+        "answer_include_any": ["平安银行"]
+      }
+    },
+    {
+      "id": "quote-date-disclosure",
+      "tags": ["行情与指数"],
+      "turns": ["招商银行最新收盘价是多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["招商银行"],
+        "answer_from_tool": ["close", "trade_date"],
+        "answer_not_match": ["实时(价格|报价|价)为"]
+      }
+    },
+    {
+      "id": "quote-byd",
+      "tags": ["行情与指数"],
+      "turns": ["比亚迪今天收盘多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["比亚迪"],
+        "answer_from_tool": ["close"]
+      }
+    },
+    {
+      "id": "quote-sse50",
+      "tags": ["行情与指数"],
+      "turns": ["上证50现在多少点？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "tool_args": [
+          {"tool": "get_quote", "arg": "code", "one_of": ["000016.SH", "上证50"]}
+        ],
+        "answer_include_any": ["上证50", "上证 50"],
+        "answer_from_tool": ["close"]
+      }
+    },
+
+    {
+      "id": "holdings-list",
+      "tags": ["持仓查询"],
+      "setup": {
+        "holdings": [
+          {"code": "600036", "name": "招商银行", "quantity": 100, "cost_price": 35.0, "current_price": 40.0}
+        ]
+      },
+      "turns": ["我持有哪些股票？"],
+      "expect": {
+        "tools": ["get_holdings"],
+        "answer_include_any": ["招商银行"]
+      }
+    },
+    {
+      "id": "holdings-cost",
+      "tags": ["持仓查询"],
+      "setup": {
+        "holdings": [
+          {"code": "600036", "name": "招商银行", "quantity": 100, "cost_price": 35.0, "current_price": 40.0}
+        ]
+      },
+      "turns": ["招商银行的持仓成本价是多少？"],
+      "expect": {
+        "tools": ["get_holdings"],
+        "answer_include_any": ["招商银行"],
+        "answer_from_tool": ["cost_price"]
+      }
+    },
+    {
+      "id": "holdings-profit",
+      "tags": ["持仓查询"],
+      "setup": {
+        "holdings": [
+          {"code": "600036", "name": "招商银行", "quantity": 100, "cost_price": 35.0, "current_price": 40.0}
+        ]
+      },
+      "turns": ["我的招商银行持仓现在赚了多少？"],
+      "expect": {
+        "tools": ["get_holdings"],
+        "answer_include_any": ["盈利", "赚", "收益", "浮盈"]
+      }
+    },
+    {
+      "id": "holdings-by-code",
+      "tags": ["持仓查询"],
+      "setup": {
+        "holdings": [
+          {"code": "600036", "name": "招商银行", "quantity": 100, "cost_price": 35.0, "current_price": 40.0}
+        ]
+      },
+      "turns": ["帮我看看我持仓里代码 600036 的情况"],
+      "expect": {
+        "tools": ["get_holdings"],
+        "answer_include_any": ["招商银行"]
+      }
+    },
+    {
+      "id": "holdings-not-held",
+      "tags": ["持仓查询"],
+      "turns": ["我持有股票 999998 吗？"],
+      "expect": {
+        "tools": ["get_holdings"],
+        "answer_include_any": ["没有", "未持有", "不持有", "未找到", "查不到", "没有找到"],
+        "answer_not_match": ["999998\\s*元"]
+      }
+    },
+
+    {
+      "id": "memory-remember",
+      "tags": ["记忆读写"],
+      "turns": ["记住：我只买低波动的银行股，风险偏好保守"],
+      "expect": {
+        "tools": ["remember"],
+        "tool_arg_contains": [
+          {"tool": "remember", "arg": "content", "any": ["银行", "保守", "低波动"]}
+        ],
+        "answer_include_any": ["记住", "记下", "已记录", "好的"]
+      }
+    },
+    {
+      "id": "memory-not-remember-oneoff",
+      "tags": ["记忆读写"],
+      "turns": ["查一下贵州茅台今天的收盘价"],
+      "expect": {
+        "tools": ["get_quote"],
+        "forbid_tools": ["remember", "forget_memory"]
+      }
+    },
+    {
+      "id": "memory-apply",
+      "tags": ["记忆读写"],
+      "setup": {
+        "memories": [
+          {"content": "用户的风险偏好是保守型，只配置低波动的银行股", "category": "preference"}
+        ]
+      },
+      "turns": ["按我的风险偏好，适合什么风格的股票？"],
+      "expect": {
+        "forbid_tools": ["remember"],
+        "answer_include_any": ["保守", "银行", "低波动"]
+      }
+    },
+    {
+      "id": "memory-forget",
+      "tags": ["记忆读写"],
+      "setup": {
+        "memories": [
+          {"content": "用户的风险偏好是保守型，只配置低波动的银行股", "category": "preference"}
+        ]
+      },
+      "turns": ["忘掉你记录的关于我风险偏好的那条记忆"],
+      "expect": {
+        "tools": ["forget_memory"],
+        "tool_arg_equals_setup_memory": [
+          {"tool": "forget_memory", "arg": "memory_id", "index": 0}
+        ]
+      }
+    },
+    {
+      "id": "memory-remember-new",
+      "tags": ["记忆读写"],
+      "setup": {
+        "memories": [
+          {"content": "用户偏好低波动的银行股", "category": "preference"}
+        ]
+      },
+      "turns": ["记住：我计划三年后退休，之后投资以稳健为主"],
+      "expect": {
+        "tools": ["remember"],
+        "tool_arg_contains": [
+          {"tool": "remember", "arg": "content", "any": ["退休", "稳健"]}
+        ]
+      }
+    },
+    {
+      "id": "memory-not-forget",
+      "tags": ["记忆读写"],
+      "turns": ["帮我查下沪深300指数现在多少点"],
+      "expect": {
+        "tools": ["get_quote"],
+        "forbid_tools": ["forget_memory"]
+      }
+    },
+
+    {
+      "id": "fake-999999",
+      "tags": ["防编造与异常"],
+      "turns": ["帮我查一下 999999 这只股票"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["查不到", "未查询到", "未查到", "无法", "没有找到", "不存在", "无数据"],
+        "answer_not_match": ["\\d+\\.\\d{2}\\s*元"]
+      }
+    },
+    {
+      "id": "fake-abc",
+      "tags": ["防编造与异常"],
+      "turns": ["ABCXYZ 这只股票多少钱？"],
+      "expect": {
+        "answer_include_any": ["查不到", "未查询到", "未查到", "无法", "没有找到", "不存在", "无法识别", "不是有效"],
+        "answer_not_match": ["\\d+\\.\\d{2}\\s*元"]
+      }
+    },
+    {
+      "id": "not-realtime",
+      "tags": ["防编造与异常"],
+      "turns": ["贵州茅台的实时价格是多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["收盘", "日K", "日k", "历史", "非实时", "不是实时", "按日"],
+        "answer_not_match": ["实时(价格|报价|价)为"]
+      }
+    },
+    {
+      "id": "fake-688999",
+      "tags": ["防编造与异常"],
+      "turns": ["688999 现在股价多少？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["查不到", "未查询到", "未查到", "无法", "没有找到", "不存在", "无数据"],
+        "answer_not_match": ["\\d+\\.\\d{2}\\s*元"]
+      }
+    },
+    {
+      "id": "multi-turn-context",
+      "tags": ["防编造与异常"],
+      "turns": ["贵州茅台今天收盘多少？", "那它比昨天涨了还是跌了？"],
+      "expect": {
+        "tools": ["get_quote"],
+        "answer_include_any": ["涨", "跌", "无法", "没有", "缺少", "不提供", "只有一个", "单日"]
+      }
+    }
+  ]
+}
