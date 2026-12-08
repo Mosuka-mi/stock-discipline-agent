@@ -52,6 +52,12 @@ def test_registers_mcp_tool_and_call():
     assert [h["rule"] for h in result["hits"]] == [
         "over_position", "chase_top", "chase_day_surge", "far_above_ma20"
     ]
+    # 通过项也带读数：当日第 1 笔，上限 2。没传 pnl/hold，卖出规则不适用则为 null
+    audit = {a["rule"]: a for a in result["rule_audit"]}
+    assert (audit["overtrade"]["outcome"], audit["overtrade"]["actual"],
+            audit["overtrade"]["limit"]) == ("pass", 1.0, 2.0)
+    assert audit["panic_sell"]["outcome"] == "pass"
+    assert audit["panic_sell"]["actual"] is None
 
 
 def test_schema_is_openai_compatible():
