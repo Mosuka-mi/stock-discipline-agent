@@ -58,6 +58,11 @@ def test_registers_mcp_tool_and_call():
             audit["overtrade"]["limit"]) == ("pass", 1.0, 2.0)
     assert audit["panic_sell"]["outcome"] == "pass"
     assert audit["panic_sell"]["actual"] is None
+    # 一行确定性摘要：模型复述它，而不是自己解读 10 条 rule_audit 数字
+    assert result["audit_summary"] == (
+        "命中 4 条：over_position(扣25)、chase_top(扣15)、chase_day_surge(扣10)、"
+        "far_above_ma20(扣10)；通过 6 条"
+    )
 
 
 def test_schema_is_openai_compatible():

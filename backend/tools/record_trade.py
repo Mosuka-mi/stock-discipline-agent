@@ -390,6 +390,8 @@ def record_trade(
         "holding": holding_change,
         "hits": review["hits"],
         "rule_audit": review.get("rule_audit"),
+        # 给模型复述的一行摘要：让它引用结论，而不是自己解读 10 条 rule_audit 数字
+        "audit_summary": review.get("audit_summary"),
         "pnl_pct": pnl_pct,
         "hold_days": hold_days,
         "notes": notes,
