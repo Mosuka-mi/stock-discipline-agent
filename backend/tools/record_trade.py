@@ -326,6 +326,7 @@ def record_trade(
                 hits=review["hits"],
                 ruleset_version=review["ruleset_version"],
                 thresholds=review["thresholds"],
+                rule_audit=review.get("rule_audit"),
                 pnl_pct=pnl_pct,
                 hold_days=hold_days,
             )
@@ -388,6 +389,7 @@ def record_trade(
         "category_penalty": review["category_penalty"],
         "holding": holding_change,
         "hits": review["hits"],
+        "rule_audit": review.get("rule_audit"),
         "pnl_pct": pnl_pct,
         "hold_days": hold_days,
         "notes": notes,

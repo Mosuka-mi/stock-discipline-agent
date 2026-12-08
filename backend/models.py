@@ -469,6 +469,11 @@ class TradeLog(base):
     hits = Column(JSONB, nullable=True, comment="规则命中明细，周报按 rule 字段聚合违规分布")
     ruleset_version = Column(String(16), nullable=True)
     thresholds = Column(JSONB, nullable=True, comment="本次生效的阈值：事后能解释『当时为什么是这个分』")
+    rule_audit = Column(
+        JSONB,
+        nullable=True,
+        comment="全部规则的命中/通过留痕：命中项带 actual/limit，用于『离违规多近』分析",
+    )
 
     # 只有卖出笔才有
     pnl_pct = Column(Numeric(6, 2), nullable=True, comment="相对持仓成本价的盈亏 %")
@@ -498,6 +503,7 @@ class TradeLog(base):
             "hits": self.hits,
             "ruleset_version": self.ruleset_version,
             "thresholds": self.thresholds,
+            "rule_audit": self.rule_audit,
             "pnl_pct": float(self.pnl_pct) if self.pnl_pct is not None else None,
             "hold_days": self.hold_days,
             "created_at": self.created_at,
