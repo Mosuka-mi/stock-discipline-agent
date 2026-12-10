@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
-const API = "http://localhost:8000/api";
 
 type Hit = { rule: string; penalty: number; evidence?: string; level?: string };
 type Trade = {
@@ -60,7 +60,7 @@ export default function Trades() {
       setTrades(json.data);
       setError("");
     } catch {
-      setError("加载失败：请确认后端已启动 (localhost:8000)");
+      setError("加载失败：请确认后端服务可用");
     } finally {
       setLoading(false);
     }

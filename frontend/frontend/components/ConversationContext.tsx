@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
 export type ChatItem = { id: number; title: string };
 
@@ -23,7 +24,7 @@ export function ConversationProvider({ children }: { children: React.ReactNode }
 
   // 刷新会话列表（两个页面打开都会拉一次，保证侧边栏有数据）
   const refreshChats = async () => {
-    const r = await fetch("http://localhost:8000/api/conversations", {
+    const r = await fetch(`${API}/conversations`, {
       headers: { ...AUTH_HEADERS },
     });
     const data = await r.json();
@@ -48,7 +49,7 @@ export function ConversationProvider({ children }: { children: React.ReactNode }
   // 删除会话：成功才刷新列表；若删的是当前打开的会话，回到"新对话"（chat.tsx 会随之清空消息区）
   const handleDeleteChat = async (cid: number) => {
     try {
-      const r = await fetch(`http://localhost:8000/api/conversations/${cid}`, {
+      const r = await fetch(`${API}/conversations/${cid}`, {
         method: "DELETE",
         headers: { ...AUTH_HEADERS },
       });
@@ -70,7 +71,7 @@ export function ConversationProvider({ children }: { children: React.ReactNode }
   const ensureConversation = async (title?: string): Promise<number | null> => {
     if (chatId !== null) return chatId;
     try {
-      const r = await fetch("http://localhost:8000/api/conversations", {
+      const r = await fetch(`${API}/conversations`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
         body: JSON.stringify({ title: title ?? "新对话" }),

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
 type Holding = {
   code: string;
@@ -35,14 +36,14 @@ export default function Portfolio() {
   async function fetchHoldings() {
     try {
       setLoading(true);
-      const res = await fetch("http://localhost:8000/api/holdings", {
+      const res = await fetch(`${API}/holdings`, {
         headers: { ...AUTH_HEADERS },
       });
       const data = await res.json();
       setHoldings(data);
       setError("");
     } catch (e) {
-      setError("加载失败：请确认后端已启动 (localhost:8000)");
+      setError("加载失败：请确认后端服务可用");
     } finally {
       setLoading(false);
     }
@@ -94,7 +95,7 @@ export default function Portfolio() {
     try {
       const isEdit = editingCode !== null;
       const res = await fetch(
-        isEdit ? "http://localhost:8000/api/changeHoldings" : "http://localhost:8000/api/holdings",
+        isEdit ? `${API}/changeHoldings` : `${API}/holdings`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
@@ -118,7 +119,7 @@ export default function Portfolio() {
   async function handleDelete(code: string, name: string) {
     if (!window.confirm(`确定删除 ${name} (${code}) 吗？`)) return;
     try {
-      const res = await fetch(`http://localhost:8000/api/delHoldings/${code}`, {
+      const res = await fetch(`${API}/delHoldings/${code}`, {
         method: "DELETE",
         headers: { ...AUTH_HEADERS },
       });

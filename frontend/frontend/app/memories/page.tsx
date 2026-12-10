@@ -5,8 +5,8 @@ import Navbar from "@/components/navbar";
 import { useConversations } from "@/components/ConversationContext";
 import { useRouter } from "next/navigation";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
-const API = "http://localhost:8000/api";
 
 type Memory = {
   id: number;

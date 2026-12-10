@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
-const API = "http://localhost:8000/api";
 
 type GroupStats = {
   n: number;
@@ -120,7 +120,7 @@ export default function Review() {
         if (nmJson.ok !== false) setNearMiss(nmJson.data);
       }
     } catch {
-      setError("加载失败：请确认后端已启动 (localhost:8000)");
+      setError("加载失败：请确认后端服务可用");
     } finally {
       setLoading(false);
     }

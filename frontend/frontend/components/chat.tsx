@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { useConversations } from "@/components/ConversationContext";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
 // 插件数组提到模块作用域：避免每次渲染新建，导致 ReactMarkdown 认为配置变了
 const REMARK_PLUGINS = [remarkGfm];
@@ -198,7 +199,7 @@ export default function Chat() {
       return; // 懒创建产生的新 id，消息由 sendMessage 直接管理
     }
     setLoadingHistory(true);
-    fetch(`http://localhost:8000/api/conversations/${conversationID}/messages`, {
+    fetch(`${API}/conversations/${conversationID}/messages`, {
       headers: { ...AUTH_HEADERS },
     })
       .then((r) => r.json())
@@ -264,7 +265,7 @@ export default function Chat() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const res: Response = await fetch("http://localhost:8000/api/chat", {
+      const res: Response = await fetch(`${API}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
         signal: controller.signal, // 用户点"停止"时中断流
@@ -405,7 +406,7 @@ export default function Chat() {
     setConfirmationState(messageId, { state: "executing" });
     try {
       const res = await fetch(
-        `http://localhost:8000/api/actions/${actionId}/${mode}`,
+        `${API}/actions/${actionId}/${mode}`,
         { method: "POST", headers: { ...AUTH_HEADERS } },
       );
       const data = await res.json().catch(() => null);

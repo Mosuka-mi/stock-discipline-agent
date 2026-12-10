@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
+import { API } from "@/lib/api";
 
-const API = "http://localhost:8000/api";
 
 type Target = {
   id: number;
