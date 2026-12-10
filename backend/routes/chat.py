@@ -18,6 +18,8 @@ from models import Message, Memory, Conversation, ToolCall, LlmCall
 from embeddings import embed
 from services import actions, circuit, compress, history, quota
 from services.memory_rank import category_label, score_memory
+from services.memory_outcome import load_outcome_factors
+from services.memory_query import build_memory_query, last_user_messages
 
 import traceback
 
@@ -116,6 +118,10 @@ MEMORY_MAX_DIST = 0.60
 MEMORY_SIM_CANDIDATES = 20
 MEMORY_IMPORTANCE_CANDIDATES = 10
 MEMORY_RERANK_ENABLED = os.getenv("MEMORY_RERANK_ENABLED", "1") == "1"
+# 结果加权召回：亏损/违纪交易的教训乘 1.0~1.3；0 可整体关闭
+MEMORY_LOSSES_FIRST = os.getenv("MEMORY_LOSSES_FIRST", "1") == "1"
+# 召回查询带几条前文用户消息：跟进问题（「那它呢？」）单看最后一句没有检索价值
+MEMORY_CONTEXT_MESSAGES = int(os.getenv("MEMORY_CONTEXT_MESSAGES", "2"))
 
 # Agent 的"人设 + 纪律"：每次请求由服务端注入，不落库、客户端无法覆盖
 SYSTEM_PROMPT = """你是"股票分析助手"，一个帮助用户分析 A 股行情的智能助手。
@@ -240,6 +246,15 @@ async def load_memories_text(query: str, user_id: int) -> str:
 
     by_id = {m.id: (m, float(d)) for m, d in sem + imp}
 
+    # 结果加权召回（losses_first）：只对候选里关联了交易的记忆查一次权重
+    factors: dict[int, float] = {}
+    if MEMORY_LOSSES_FIRST:
+        trade_ids = sorted(
+            {md[0].ref_trade_id for md in by_id.values() if md[0].ref_trade_id}
+        )
+        if trade_ids:
+            factors = load_outcome_factors(trade_ids)
+
     if MEMORY_RERANK_ENABLED:
         ranked = sorted(
             by_id.values(),
@@ -250,6 +265,7 @@ async def load_memories_text(query: str, user_id: int) -> str:
                 access_count=md[0].access_count,
                 category=md[0].category,
                 now=now,
+                outcome_factor=factors.get(md[0].ref_trade_id, 1.0),
             ),
             reverse=True,
         )[:MEMORY_TOP_K]
@@ -280,11 +296,15 @@ async def load_memories_text(query: str, user_id: int) -> str:
     return text
 
 
-async def build_system_prompt(query: str, user_id: int) -> str:
+async def build_system_prompt(
+    query: str, user_id: int, recent_user_messages: list[str] | None = None
+) -> str:
     now = datetime.now()
+    # ContextVector：召回查询 = 当前问题 + 近期用户消息（跟进式提问才检索得准）
+    memory_query = build_memory_query(query, recent_user_messages or ())
     return SYSTEM_PROMPT.format(
         now=f"{now:%Y-%m-%d %H:%M} 周{_WEEKDAYS[now.weekday()]}",
-        memories=await load_memories_text(query, user_id),
+        memories=await load_memories_text(memory_query, user_id),
     )
 
 
@@ -401,7 +421,9 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
     else:
         view, summary_stats = [], []
     # 一处注入同时覆盖"工具判断"与"最终回答"两个阶段
-    system_text = await build_system_prompt(user_text, user.id)
+    system_text = await build_system_prompt(
+        user_text, user.id, last_user_messages(view, MEMORY_CONTEXT_MESSAGES)
+    )
     messages = [{"role": "system", "content": system_text}, *view, {"role": "user", "content": user_text}]
 
     async def gen():

@@ -1,10 +1,11 @@
 # --- 密钥与环境 ---
 backend/.env
 backend/.env.*
-!backend/.env.example
 frontend/frontend/.env*
 .env
 .env.*
+# 否定规则必须在所有忽略规则之后：后面的规则会覆盖前面的
+!backend/.env.example
 
 # --- Python ---
 __pycache__/

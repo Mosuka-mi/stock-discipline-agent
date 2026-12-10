@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from services.memory_rank import category_label, importance_for, score_memory
 
 NOW = datetime(2026, 12, 7, 12, 0, 0)
@@ -83,3 +85,21 @@ def test_future_timestamp_treated_as_now():
         category="fact", now=NOW, weights=W,
     )
     assert a == b
+
+
+def test_outcome_factor_scales_score():
+    """结果加权是乘数：同一份复合分，1.3 倍就是 1.3 倍。"""
+    kwargs = dict(sim=0.8, created_at=NOW, importance=50, access_count=0,
+                  category="reflection", now=NOW, weights=W)
+    assert score_memory(**kwargs, outcome_factor=1.3) == pytest.approx(
+        score_memory(**kwargs) * 1.3
+    )
+
+
+def test_outcome_boost_cannot_flip_far_apart_relevance():
+    """语义差得远时，加满 30% 也翻不过来：结果加权只是同等相关下的微调。"""
+    strong = score_memory(sim=0.95, created_at=NOW, importance=80, access_count=0,
+                          category="reflection", now=NOW, weights=W)
+    weak = score_memory(sim=0.30, created_at=NOW, importance=80, access_count=0,
+                        category="reflection", now=NOW, weights=W, outcome_factor=1.3)
+    assert strong > weak

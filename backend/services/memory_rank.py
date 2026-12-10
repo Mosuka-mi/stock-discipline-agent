@@ -76,11 +76,14 @@ def score_memory(
     category: str,
     now: datetime,
     weights: tuple[float, float, float] | None = None,
+    outcome_factor: float = 1.0,
 ) -> float:
-    """复合分 = w_sim·语义 + w_rec·新近 + w_imp·重要性(含访问强化)。
+    """复合分 = (w_sim·语义 + w_rec·新近 + w_imp·重要性) × 结果加权。
 
     sim 是余弦相似度（1 - 余弦距离），先夹到 [0, 1]。
     created_at 与 now 必须同为 naive 或同为 aware，混用会抛 TypeError。
+    outcome_factor 只对「关联了亏损/违纪交易」的记忆 >1（1.0~1.3 有界乘数），
+    语义仍是主导：差距足够大时，加成翻不过来。
     """
     sim = max(0.0, min(1.0, float(sim)))
     age_days = max((now - created_at).total_seconds() / 86400.0, 0.0)
@@ -90,4 +93,5 @@ def score_memory(
         100.0, float(importance) + ACCESS_BOOST * math.log1p(max(0, int(access_count)))
     )
     w_sim, w_rec, w_imp = weights or (WEIGHT_SIM, WEIGHT_RECENCY, WEIGHT_IMPORTANCE)
-    return w_sim * sim + w_rec * recency + w_imp * (importance_eff / 100.0)
+    base = w_sim * sim + w_rec * recency + w_imp * (importance_eff / 100.0)
+    return base * max(0.0, float(outcome_factor))
