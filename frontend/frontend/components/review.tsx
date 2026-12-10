@@ -48,6 +48,31 @@ type NearMiss = {
   rules: NearMissRule[];
 };
 
+type PolicyInfo = {
+  version: number;
+  policy_hash: string;
+  thresholds: Record<string, number>;
+  note: string | null;
+  source: "default" | "custom";
+};
+
+type PolicyVersion = {
+  version: number;
+  policy_hash: string;
+  thresholds: Record<string, number>;
+  note: string | null;
+  created_at: string;
+};
+
+type AuditResult = {
+  verified: boolean;
+  checked_count: number;
+  first_break_at: number | null;
+  reason: string | null;
+  last_record_hash: string | null;
+  unchained?: number[];
+};
+
 function fmt(v: number | null | undefined, digits = 2) {
   return v === null || v === undefined ? "—" : v.toFixed(digits);
 }
@@ -55,6 +80,10 @@ function fmt(v: number | null | undefined, digits = 2) {
 export default function Review() {
   const [report, setReport] = useState<Report | null>(null);
   const [nearMiss, setNearMiss] = useState<NearMiss | null>(null);
+  const [policy, setPolicy] = useState<PolicyInfo | null>(null);
+  const [policyHistory, setPolicyHistory] = useState<PolicyVersion[]>([]);
+  const [audit, setAudit] = useState<AuditResult | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [start, setStart] = useState("");
@@ -97,8 +126,44 @@ export default function Review() {
     }
   }
 
+  async function fetchGovernance() {
+    try {
+      const [pRes, hRes] = await Promise.all([
+        fetch(`${API}/trades/policy`, { headers: { ...AUTH_HEADERS } }),
+        fetch(`${API}/trades/policy/history`, { headers: { ...AUTH_HEADERS } }),
+      ]);
+      if (pRes.ok) setPolicy(await pRes.json());
+      if (hRes.ok) {
+        const hJson = await hRes.json();
+        if (hJson.ok !== false) setPolicyHistory(hJson.data);
+      }
+    } catch {
+      // 治理卡加载失败不影响主报告
+    }
+  }
+
+  async function verifyAudit() {
+    try {
+      setAuditLoading(true);
+      const res = await fetch(`${API}/trades/audit/verify`, {
+        headers: { ...AUTH_HEADERS },
+      });
+      if (res.ok) {
+        setAudit(await res.json());
+      } else {
+        setAudit(null);
+      }
+    } catch {
+      setAudit(null);
+    } finally {
+      setAuditLoading(false);
+    }
+  }
+
   useEffect(() => {
     fetchReport();
+    fetchGovernance();
+    verifyAudit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -341,6 +406,103 @@ export default function Review() {
               </div>
             </div>
           )}
+
+          {/* 策略与审计链 */}
+          <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
+              <div className="flex items-center justify-between">
+                <h2 className="font-medium text-gray-800">密封策略</h2>
+                {policy && (
+                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                    v{policy.version}
+                    {policy.source === "default" ? " · 内置默认" : " · 自定义"}
+                  </span>
+                )}
+              </div>
+              {policy ? (
+                <>
+                  <p className="mt-2 break-all font-mono text-xs text-gray-500">
+                    指纹 {policy.policy_hash.slice(0, 24)}…
+                  </p>
+                  <p className="mt-1 text-xs text-gray-400">
+                    {policy.note ? `说明：${policy.note} · ` : ""}
+                    修改阈值 = 封存新版本，历史流水仍指向旧版本
+                  </p>
+                  {policyHistory.length > 0 && (
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-xs text-blue-500">
+                        版本历史（{policyHistory.length}）
+                      </summary>
+                      <table className="mt-2 w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-gray-100 text-left text-gray-400">
+                            <th className="py-1 pr-2 font-normal">版本</th>
+                            <th className="py-1 pr-2 font-normal">指纹</th>
+                            <th className="py-1 pr-2 font-normal">说明</th>
+                            <th className="py-1 font-normal">创建</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {policyHistory.map((v) => (
+                            <tr key={v.version} className="border-b border-gray-50 last:border-0">
+                              <td className="py-1.5 pr-2 text-gray-600">v{v.version}</td>
+                              <td className="py-1.5 pr-2 font-mono text-gray-500">
+                                {v.policy_hash.slice(0, 12)}…
+                              </td>
+                              <td className="py-1.5 pr-2 text-gray-500">{v.note ?? "—"}</td>
+                              <td className="py-1.5 text-gray-400">{v.created_at?.slice(0, 10)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </details>
+                  )}
+                </>
+              ) : (
+                <p className="mt-2 text-xs text-gray-400">加载中…</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
+              <div className="flex items-center justify-between">
+                <h2 className="font-medium text-gray-800">审计链</h2>
+                <button
+                  onClick={verifyAudit}
+                  disabled={auditLoading}
+                  className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-200 disabled:opacity-50"
+                >
+                  {auditLoading ? "验证中…" : "重新验证"}
+                </button>
+              </div>
+              {audit ? (
+                audit.verified ? (
+                  <p className="mt-2 text-sm font-medium text-emerald-600">
+                    ✓ 链完整：{audit.checked_count} 条记录逐一核对通过
+                  </p>
+                ) : (
+                  <div className="mt-2 text-sm text-red-500">
+                    <p className="font-medium">✗ 第 {audit.first_break_at ?? "?"} 条断链</p>
+                    <p className="mt-1 text-xs">{audit.reason}</p>
+                  </div>
+                )
+              ) : (
+                <p className="mt-2 text-xs text-gray-400">尚未验证</p>
+              )}
+              {audit?.last_record_hash && (
+                <p className="mt-2 break-all font-mono text-xs text-gray-500">
+                  链头 {audit.last_record_hash.slice(0, 24)}…
+                </p>
+              )}
+              {audit?.unchained && audit.unchained.length > 0 && (
+                <p className="mt-1 text-xs text-amber-600">
+                  未入链的流水：{audit.unchained.join("、")}（运行回填脚本）
+                </p>
+              )}
+              <p className="mt-2 text-xs text-gray-400">
+                链覆盖成交、快照、评分与规则留痕；改任何字段或删中间记录都会指出断链位置。
+              </p>
+            </div>
+          </div>
 
           {c!.buy === 0 && (
             <p className="mt-6 text-sm text-gray-400">还没有买入流水。先在对话里记录几笔交易，再来看对照。</p>
