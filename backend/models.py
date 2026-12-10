@@ -1,7 +1,7 @@
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, SmallInteger, String, Numeric, DateTime, Date, Boolean, JSON,
-    ForeignKey, Text, CheckConstraint, Index, UniqueConstraint,
+    BigInteger, ForeignKey, Text, CheckConstraint, Index, UniqueConstraint,
 )
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
@@ -444,6 +444,8 @@ class TradeLog(base):
         CheckConstraint("side IN ('buy', 'sell')", name="ck_trade_log_side"),
         # 周报按「用户 + 时间区间」扫，这个复合索引是它的主查询路径
         Index("ix_trade_logs_user_ts", "user_id", "ts"),
+        # 审计链：同一用户内序号唯一。并发下同序号插入直接失败，而不是静默断链
+        Index("ux_trade_logs_user_audit_seq", "user_id", "audit_seq", unique=True),
     )
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -474,6 +476,11 @@ class TradeLog(base):
         nullable=True,
         comment="全部规则的命中/通过留痕：命中项带 actual/limit，用于『离违规多近』分析",
     )
+
+    # 审计链：冻结字段的哈希链，事后可验证未被改动（算法见 trade_discipline.audit）
+    audit_seq = Column(BigInteger, nullable=True, comment="用户内链序号，从 1 开始")
+    prev_hash = Column(String(64), nullable=True, comment="上一条的 record_hash；第一条为 64 个 0")
+    record_hash = Column(String(64), nullable=True, comment="SHA256(prev_hash + SHA256(payload))")
 
     # 只有卖出笔才有
     pnl_pct = Column(Numeric(6, 2), nullable=True, comment="相对持仓成本价的盈亏 %")

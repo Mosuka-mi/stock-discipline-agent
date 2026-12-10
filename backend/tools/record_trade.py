@@ -186,6 +186,7 @@ def record_trade(
     from auth import current_user_id
     from database import session
     from models import Holding, TradeLog
+    from services.trade_audit import append_to_chain
 
     code = (code or "").strip()
     if not (len(code) == 6 and code.isdigit()):
@@ -333,6 +334,8 @@ def record_trade(
             s.add(row)
             s.flush()                 # 先拿到 id，同时让本事务看到最新状态
             row_id = row.id
+            # 审计链：与流水同事务，链字段不会出现「写了一半」的状态
+            append_to_chain(s, row)
             # 确认执行时同步持仓：买入加仓（加权平均成本），卖出减仓/清仓
             holding_change = _apply_holding_update(
                 s, user_id, code, snap["name"], side, float(price), int(qty)

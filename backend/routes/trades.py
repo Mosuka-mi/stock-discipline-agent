@@ -26,6 +26,7 @@ from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
+from services.trade_audit import verify_user_chain
 
 router = APIRouter()
 
@@ -98,6 +99,17 @@ def list_trades(
             .all()
         )
         return {"ok": True, "data": [r.to_dict() for r in rows]}
+
+
+@router.get("/trades/audit/verify")
+def verify_audit_chain(user: UserRef = Depends(get_current_user)):
+    """重放本用户的审计链。
+
+    字段被改、中间被删、链接被重指，都会指出第一条断链的位置与原因；
+    有未入链的流水时直接报出来，不假装通过。
+    """
+    with session() as s:
+        return verify_user_chain(s, user.id)
 
 
 @router.get("/trades/weekly")
