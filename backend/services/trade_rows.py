@@ -17,6 +17,7 @@ __all__ = [
     "load_rows",
     "load_week_rows",
     "load_prior_rows",
+    "load_audit_rows",
 ]
 
 
@@ -107,3 +108,32 @@ def load_prior_rows(user_id: int, before: datetime, limit: int = 60) -> list[dic
             .all()
         )
     return [r.to_dict() for r in reversed(rows)]
+
+
+def load_audit_rows(user_id: int, start: date, end: date) -> list[dict]:
+    """near-miss 统计用：只要判定留痕与定位字段，不拼后验收益。"""
+    from database import session
+    from models import TradeLog
+
+    low, high = _bounds(start, end)
+    with session() as s:
+        rows = (
+            s.query(TradeLog)
+            .filter(
+                TradeLog.user_id == user_id,
+                TradeLog.ts >= low,
+                TradeLog.ts <= high,
+            )
+            .order_by(TradeLog.ts, TradeLog.id)
+            .all()
+        )
+        return [
+            {
+                "id": r.id,
+                "ts": r.ts.strftime("%Y-%m-%d %H:%M:%S") if r.ts else None,
+                "code": r.code,
+                "side": r.side,
+                "rule_audit": r.rule_audit or [],
+            }
+            for r in rows
+        ]

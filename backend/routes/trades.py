@@ -12,7 +12,7 @@ import os
 from datetime import date, datetime
 
 from sqlalchemy import func, or_
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
 from auth import UserRef, get_current_user
@@ -22,11 +22,12 @@ from services import industry as industry_svc
 from services import portfolio_context, sector_heat as sector_heat_svc, trade_percentile
 from services.sector_heat_store import load_for_code as load_heat_from_db
 from services.postmortem import evaluate_postmortem, review_text_from_row
-from services.trade_rows import intraday_pos, load_prior_rows, load_rows, load_week_rows
+from services.trade_rows import intraday_pos, load_audit_rows, load_prior_rows, load_rows, load_week_rows
 from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
+from services.near_miss import build_near_miss
 from services.trade_audit import verify_user_chain
 from services.user_policy import (
     load_policy,
@@ -202,6 +203,22 @@ def discipline_outcomes(
     """
     rows = load_rows(user.id, start or date(2000, 1, 1), end or date.today())
     return {"ok": True, "data": build_report(rows, min_sample=min_sample)}
+
+
+@router.get("/trades/near-miss")
+def near_miss_view(
+    start: date | None = None,
+    end: date | None = None,
+    band: float = Query(0.10, ge=0.0, le=1.0),
+    user: UserRef = Depends(get_current_user),
+):
+    """跨交易的 near-miss：每条规则离阈值多近（通过项读数，不重算判定）。
+
+    band=0.10 表示接近度 ≥ 0.9 才算「差一点」；双条件规则主读数越线但
+    被第二条件拦下的通过项不参与统计（判断不了，不硬算）。
+    """
+    rows = load_audit_rows(user.id, start or date(2000, 1, 1), end or date.today())
+    return {"ok": True, "data": build_near_miss(rows, band=band)}
 
 
 @router.post("/trades/refresh-outcomes")

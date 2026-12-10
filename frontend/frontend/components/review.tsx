@@ -26,12 +26,35 @@ type Report = {
   range: { start: string | null; end: string | null };
 };
 
+type NearMissRule = {
+  rule: string;
+  hits: number;
+  readings: number;
+  near_misses: number;
+  nearest: {
+    trade_id: number;
+    ts: string | null;
+    code: string;
+    actual: number | null;
+    limit: number | null;
+    proximity: number;
+  } | null;
+};
+
+type NearMiss = {
+  trades: number;
+  band: number;
+  near_miss_total: number;
+  rules: NearMissRule[];
+};
+
 function fmt(v: number | null | undefined, digits = 2) {
   return v === null || v === undefined ? "—" : v.toFixed(digits);
 }
 
 export default function Review() {
   const [report, setReport] = useState<Report | null>(null);
+  const [nearMiss, setNearMiss] = useState<NearMiss | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [start, setStart] = useState("");
@@ -55,6 +78,18 @@ export default function Review() {
       }
       setReport(json.data);
       setError("");
+
+      // near-miss 独立请求：失败不影响对照报告
+      const nmParams = new URLSearchParams();
+      if (start) nmParams.set("start", start);
+      if (end) nmParams.set("end", end);
+      const nmRes = await fetch(`${API}/trades/near-miss?${nmParams}`, {
+        headers: { ...AUTH_HEADERS },
+      });
+      if (nmRes.ok) {
+        const nmJson = await nmRes.json();
+        if (nmJson.ok !== false) setNearMiss(nmJson.data);
+      }
     } catch {
       setError("加载失败：请确认后端已启动 (localhost:8000)");
     } finally {
@@ -216,6 +251,54 @@ export default function Review() {
               </tbody>
             </table>
           </div>
+
+          {/* near-miss：离违规多近 */}
+          {nearMiss && nearMiss.rules.length > 0 && (
+            <div className="mb-6 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-gray-100">
+              <div className="px-5 py-4">
+                <h2 className="font-medium text-gray-800">离违规有多近（near-miss）</h2>
+                <p className="mt-1 text-xs text-gray-400">
+                  通过项离阈值不到 {Math.round(nearMiss.band * 100)}% 记一次「差一点」；区间{" "}
+                  {report.range.start ?? "—"} ~ {report.range.end ?? "—"}，共 {nearMiss.trades} 笔
+                </p>
+              </div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-y border-gray-100 bg-gray-50 text-left text-gray-500">
+                    <th className="px-5 py-3 font-normal">规则</th>
+                    <th className="px-5 py-3 font-normal text-right">命中</th>
+                    <th className="px-5 py-3 font-normal text-right">有读数</th>
+                    <th className="px-5 py-3 font-normal text-right">差一点</th>
+                    <th className="px-5 py-3 font-normal">最接近的一次</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nearMiss.rules.map((r) => (
+                    <tr key={r.rule} className="border-b border-gray-50 last:border-0">
+                      <td className="px-5 py-3 font-medium text-gray-800">{r.rule}</td>
+                      <td className="px-5 py-3 text-right text-gray-600">{r.hits}</td>
+                      <td className="px-5 py-3 text-right text-gray-600">{r.readings}</td>
+                      <td className="px-5 py-3 text-right">
+                        <span className={r.near_misses > 0 ? "font-medium text-amber-600" : "text-gray-400"}>
+                          {r.near_misses}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-xs text-gray-500">
+                        {r.nearest
+                          ? `${(r.nearest.ts ?? "").slice(5, 16)} · ${r.nearest.code} · ${fmt(
+                              r.nearest.actual
+                            )} 对 ${fmt(r.nearest.limit)}（${Math.round(r.nearest.proximity * 100)}%）`
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-5 pb-4 pt-2 text-xs text-gray-400">
+                只有通过项参与统计；规则不适用、缺数据、或双条件规则被第二个条件拦下的，不计入。
+              </p>
+            </div>
+          )}
 
           {/* 对照结论 */}
           <div className="mb-6 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
