@@ -13,6 +13,7 @@ from datetime import date, datetime
 
 from sqlalchemy import func, or_
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ValidationError
 
 from auth import UserRef, get_current_user
 from database import session
@@ -27,6 +28,11 @@ from services.weekly_reflection import build_weekly_reflection
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
 from services.trade_audit import verify_user_chain
+from services.user_policy import (
+    load_policy,
+    policy_history,
+    seal_policy,
+)
 
 router = APIRouter()
 
@@ -110,6 +116,40 @@ def verify_audit_chain(user: UserRef = Depends(get_current_user)):
     """
     with session() as s:
         return verify_user_chain(s, user.id)
+
+
+class PolicyUpdate(BaseModel):
+    """阈值覆盖：只写要改的键，其余沿用当前策略。"""
+
+    overrides: dict[str, float]
+    note: str | None = None
+
+
+@router.get("/trades/policy")
+def get_policy(user: UserRef = Depends(get_current_user)):
+    """当前生效的密封策略。没有自定义过就是内置默认策略（version=0）。"""
+    with session() as s:
+        return load_policy(s, user.id)
+
+
+@router.get("/trades/policy/history")
+def get_policy_history(user: UserRef = Depends(get_current_user)):
+    with session() as s:
+        return {"ok": True, "data": policy_history(s, user.id)}
+
+
+@router.put("/trades/policy")
+def update_policy(payload: PolicyUpdate, user: UserRef = Depends(get_current_user)):
+    """修改阈值 = 封存新版本（不可变）。旧版本保留，历史流水仍指向旧版本。"""
+    with session() as s:
+        try:
+            return seal_policy(s, user.id, payload.overrides, payload.note)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            loc = ".".join(str(x) for x in first["loc"])
+            raise HTTPException(status_code=400, detail=f"阈值不合法：{loc}: {first['msg']}")
 
 
 @router.get("/trades/weekly")

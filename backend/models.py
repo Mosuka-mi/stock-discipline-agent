@@ -482,6 +482,10 @@ class TradeLog(base):
     prev_hash = Column(String(64), nullable=True, comment="上一条的 record_hash；第一条为 64 个 0")
     record_hash = Column(String(64), nullable=True, comment="SHA256(prev_hash + SHA256(payload))")
 
+    # 密封策略：这笔评分引用的用户策略版本与指纹（0=内置默认策略；NULL=策略上线前的历史行）
+    policy_version = Column(Integer, nullable=True, comment="生效的用户策略版本，0 为默认策略")
+    policy_hash = Column(String(64), nullable=True, comment="策略指纹：SHA256(规则集版本 + 阈值快照)")
+
     # 只有卖出笔才有
     pnl_pct = Column(Numeric(6, 2), nullable=True, comment="相对持仓成本价的盈亏 %")
     hold_days = Column(Integer, nullable=True, comment="持有天数：由同代码最早买入流水推算，无流水时为 NULL")
@@ -513,6 +517,39 @@ class TradeLog(base):
             "rule_audit": self.rule_audit,
             "pnl_pct": float(self.pnl_pct) if self.pnl_pct is not None else None,
             "hold_days": self.hold_days,
+            "created_at": self.created_at,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 密封策略：每个用户一条不可变的阈值版本链。修改 = 插入新版本，旧版本永久保留。
+# 版本 0 是内置默认策略，不落表；policy_hash 由 trade_discipline.policy 计算。
+# ---------------------------------------------------------------------------
+class UserPolicy(base):
+    __tablename__ = "user_policies"
+    __table_args__ = (
+        UniqueConstraint("user_id", "version", name="uq_user_policy_version"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    version = Column(Integer, nullable=False, comment="从 1 开始；0 保留给默认策略")
+    thresholds = Column(
+        JSONB,
+        nullable=False,
+        comment="完整生效阈值，与 Review.thresholds 同口径（含 budget_* 扁平键）",
+    )
+    policy_hash = Column(
+        String(64), nullable=False, comment="SHA256(canonical_json({ruleset_version, thresholds}))"
+    )
+    note = Column(String(200), nullable=True, comment="为什么改，例如『追高线从 5 调到 6』")
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+    def to_dict(self):
+        return {
+            "version": self.version,
+            "policy_hash": self.policy_hash,
+            "thresholds": self.thresholds,
+            "note": self.note,
             "created_at": self.created_at,
         }
 

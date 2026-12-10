@@ -187,6 +187,7 @@ def record_trade(
     from database import session
     from models import Holding, TradeLog
     from services.trade_audit import append_to_chain
+    from services.user_policy import context_from_thresholds, load_policy
 
     code = (code or "").strip()
     if not (len(code) == 6 and code.isdigit()):
@@ -276,6 +277,10 @@ def record_trade(
             )
             position_auto = position_pct_after is not None
 
+        # 密封策略：用用户当前生效的阈值评分；版本与指纹随流水一起冻结
+        policy = load_policy(s, user_id)
+        policy_context = context_from_thresholds(policy["thresholds"]).model_dump()
+
     args = {
         "ts": when.isoformat(),
         "code": code,
@@ -296,8 +301,8 @@ def record_trade(
         args["pnl_pct"] = pnl_pct
     if hold_days is not None:
         args["hold_days"] = hold_days
-    if recent:
-        args["context"] = {"recent": recent}
+    # 阈值来自用户策略；recent 是输入数据，覆盖默认的空列表
+    args["context"] = {**policy_context, "recent": recent}
 
     review = run_tool(args)
     if not review.get("ok"):
@@ -328,6 +333,9 @@ def record_trade(
                 ruleset_version=review["ruleset_version"],
                 thresholds=review["thresholds"],
                 rule_audit=review.get("rule_audit"),
+                # 密封策略：这笔评分引用哪一版阈值，与评分一起冻结
+                policy_version=policy["version"],
+                policy_hash=policy["policy_hash"],
                 pnl_pct=pnl_pct,
                 hold_days=hold_days,
             )
@@ -395,6 +403,9 @@ def record_trade(
         "rule_audit": review.get("rule_audit"),
         # 给模型复述的一行摘要：让它引用结论，而不是自己解读 10 条 rule_audit 数字
         "audit_summary": review.get("audit_summary"),
+        # 这笔评分用的策略版本与指纹：改阈值不会回头改历史
+        "policy_version": policy["version"],
+        "policy_hash": policy["policy_hash"],
         "pnl_pct": pnl_pct,
         "hold_days": hold_days,
         "notes": notes,
