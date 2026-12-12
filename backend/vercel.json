@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "pip install -r requirements.vercel.txt && python -m alembic upgrade head",
   "functions": {
     "main.py": {
       "maxDuration": 300,

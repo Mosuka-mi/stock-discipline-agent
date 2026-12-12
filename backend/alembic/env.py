@@ -13,7 +13,13 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
-config.set_main_option("sqlalchemy.url", os.getenv("DATABASE_URL", ""))
+
+# 迁移优先走直连（Neon 的 pooler 做 DDL 容易碰到事务模式限制）；
+# 没有 UNPOOLED 时退回 DATABASE_URL。scheme 统一成 psycopg 3。
+from database import normalize_db_url
+
+_migration_url = os.getenv("DATABASE_URL_UNPOOLED") or os.getenv("DATABASE_URL", "")
+config.set_main_option("sqlalchemy.url", normalize_db_url(_migration_url))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -73,6 +79,12 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection, target_metadata=target_metadata
         )
+
+        # 迁移链假设 pgvector / pg_trgm 已存在；托管库是全新的，
+        # 在这里幂等建扩展，避免迁移在建 vector 列时失败。
+        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
+        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        connection.commit()
 
         with context.begin_transaction():
             context.run_migrations()
