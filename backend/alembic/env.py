@@ -69,6 +69,9 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import inspect
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
@@ -85,6 +88,25 @@ def run_migrations_online() -> None:
         connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
         connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         connection.commit()
+
+        # 全新库基线：迁移链的前几个迁移假定 conversations / messages / holdings
+        # 是迁移之前就建好的（本地库如此）。全新托管库没有这些表，直接按当前
+        # 模型建全量 schema，再把版本戳到 head（与本地库等价）。
+        if "messages" not in inspect(connection).get_table_names():
+            base.metadata.create_all(bind=connection)
+            head = ScriptDirectory.from_config(config).get_current_head()
+            connection.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS alembic_version "
+                "(version_num VARCHAR(32) NOT NULL, "
+                "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"
+            )
+            connection.exec_driver_sql("DELETE FROM alembic_version")
+            connection.exec_driver_sql(
+                f"INSERT INTO alembic_version (version_num) VALUES ('{head}')"
+            )
+            connection.commit()
+            print(f"[alembic] 全新库：按模型建全量 schema，版本戳到 {head}")
+            return
 
         with context.begin_transaction():
             context.run_migrations()
