@@ -255,6 +255,16 @@ export default function Sidebar({
             <p className="truncate text-sm font-medium text-gray-800">用户昵称</p>
             <p className="truncate text-xs text-gray-400">免费用户</p>
           </div>
+          <button
+            onClick={async () => {
+              await fetch("/api/logout", { method: "POST" });
+              window.location.href = "/login";
+            }}
+            className="rounded-lg px-2 py-1 text-xs text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600"
+            title="退出登录"
+          >
+            退出
+          </button>
           <button className="group relative flex size-8 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-4">
               <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 15.75 18 18m-7.5 0A5.25 5.25 0 1 1 15.75 12 5.25 5.25 0 0 1 8.25 18Z" />
