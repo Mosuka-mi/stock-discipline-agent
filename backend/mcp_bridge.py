@@ -164,10 +164,19 @@ async def start() -> int:
             continue
         stack = AsyncExitStack()
         try:
+            # 子进程必须能 import 到评分库：serverless 的 sys.executable 是系统
+            # Python，依赖却在 venv 的 site-packages 里，所以把父进程的
+            # sys.path 原样通过 PYTHONPATH 传给子进程。
+            child_env = dict(os.environ)
+            child_env["PYTHONPATH"] = os.pathsep.join(
+                [p for p in sys.path if p]
+                + ([child_env["PYTHONPATH"]] if child_env.get("PYTHONPATH") else [])
+            )
+            child_env.update(conf.get("env") or {})
             params = StdioServerParameters(
                 command=_resolve_command(conf),
                 args=conf.get("args", []),
-                env=conf.get("env"),
+                env=child_env,
             )
             read, write = await stack.enter_async_context(stdio_client(params))
             session = await stack.enter_async_context(ClientSession(read, write))
