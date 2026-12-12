@@ -3,9 +3,9 @@
 # 版本按当前验证通过的环境锁定；升级前先跑 evals/run_eval.py 回归
 
 # Web 服务
-fastapi==0.115.0
-uvicorn==0.30.6
-pydantic==2.9.0
+fastapi==0.165.0
+uvicorn==0.55.0
+pydantic==2.14.4
 python-dotenv==1.2.2
 
 # 数据库（PostgreSQL + pgvector + 迁移）

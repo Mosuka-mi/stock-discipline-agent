@@ -1,0 +1,10 @@
+# 本地密钥与开发文件：绝不随部署上传
+.env
+.env.*
+!.env.example
+tests/
+evals/
+scripts/
+__pycache__/
+*.pyc
+.pytest_cache/
