@@ -37,6 +37,7 @@ anyio 任务组绑定创建它的循环，跨循环关闭会永久阻塞。FastA
 import asyncio
 import json
 import os
+import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -60,6 +61,16 @@ def _load_config() -> dict:
     return data.get("servers", {})
 
 
+def _resolve_command(conf: dict) -> str:
+    """`python` / `python3` 占位符解析成当前解释器。
+
+    本地与 serverless 的 PATH 不一样：Vercel 上不一定有 `python`，
+    但 `sys.executable` 一定指向装了评分库的那个解释器。
+    """
+    command = conf["command"]
+    return sys.executable if command in ("python", "python3") else command
+
+
 def _to_openai_schema(mcp_tool) -> dict:
     """MCP 的 Tool 转成本项目 register_tool 用的那种 schema。"""
     return {
@@ -72,25 +83,50 @@ def _to_openai_schema(mcp_tool) -> dict:
     }
 
 
+def _parse_content(result, tool_name: str) -> dict:
+    for block in getattr(result, "content", []) or []:
+        text = getattr(block, "text", None)
+        if text:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return {"content": text}
+    return {"error": f"{tool_name} 没有返回内容"}
+
+
 def _make_adapter(session, tool_name: str):
     """MCP 返回的是 content 块列表，这里转回 dict——和本地工具保持同一种返回形态。"""
 
     async def call(**kwargs):
         result = await session.call_tool(tool_name, kwargs)
-        for block in getattr(result, "content", []) or []:
-            text = getattr(block, "text", None)
-            if text:
-                try:
-                    return json.loads(text)
-                except json.JSONDecodeError:
-                    return {"content": text}
-        return {"error": f"{tool_name} 没有返回内容"}
+        return _parse_content(result, tool_name)
 
     call.__name__ = f"mcp_{tool_name}"
     return call
 
 
-def _register(server_name: str, session, mcp_tools) -> int:
+def _make_stateless_adapter(params, tool_name: str):
+    """serverless 模式：每次调用短开一个 stdio 会话，调完即关。
+
+    serverless 没有跨请求的常驻进程，长连接会在实例冻结/回收后失效；
+    每次重连约 0.9s（含 Python 启动与握手），相对 LLM 延迟可以接受。
+    """
+
+    async def call(**kwargs):
+        from mcp import ClientSession
+        from mcp.client.stdio import stdio_client
+
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, kwargs)
+        return _parse_content(result, tool_name)
+
+    call.__name__ = f"mcp_{tool_name}"
+    return call
+
+
+def _register(server_name: str, adapter_factory, mcp_tools) -> int:
     count = 0
     for item in mcp_tools:
         if item.name in tools.FUNCTIONS:
@@ -98,7 +134,7 @@ def _register(server_name: str, session, mcp_tools) -> int:
             continue
         schema = _to_openai_schema(item)
         tools.SCHEMAS.append(schema)
-        tools.FUNCTIONS[item.name] = _make_adapter(session, item.name)
+        tools.FUNCTIONS[item.name] = adapter_factory(item.name)
         _registered[item.name] = server_name
         count += 1
     return count
@@ -121,6 +157,7 @@ async def start() -> int:
         print("[mcp] 未安装 mcp，跳过外部工具（pip install mcp）")
         return 0
 
+    stateless = os.environ.get("MCP_STATELESS", "").lower() in ("1", "true")
     total = 0
     for name, conf in servers.items():
         if not conf.get("enabled", True):
@@ -128,7 +165,7 @@ async def start() -> int:
         stack = AsyncExitStack()
         try:
             params = StdioServerParameters(
-                command=conf["command"],
+                command=_resolve_command(conf),
                 args=conf.get("args", []),
                 env=conf.get("env"),
             )
@@ -136,16 +173,32 @@ async def start() -> int:
             session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
             listed = await session.list_tools()
-            n = _register(name, session, listed.tools)
+            if stateless:
+                # 只借这次连接发现 schema；调用时再短连，不持有会话
+                n = _register(
+                    name,
+                    lambda tool_name, p=params: _make_stateless_adapter(p, tool_name),
+                    listed.tools,
+                )
+            else:
+                n = _register(
+                    name,
+                    lambda tool_name, s=session: _make_adapter(s, tool_name),
+                    listed.tools,
+                )
         except Exception as exc:
             await stack.aclose()
             print(f"[mcp] {name} 启动失败，已跳过：{type(exc).__name__}: {exc}")
             continue
 
-        _stacks.append(stack)
-        _sessions[name] = session
+        if stateless:
+            await stack.aclose()
+        else:
+            _stacks.append(stack)
+            _sessions[name] = session
         total += n
-        print(f"[mcp] {name} 已接入，注册 {n} 个工具")
+        mode = "stateless" if stateless else "persistent"
+        print(f"[mcp] {name} 已接入（{mode}），注册 {n} 个工具")
 
     return total
 

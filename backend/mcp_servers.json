@@ -1,8 +1,8 @@
 {
   "servers": {
     "trade-discipline": {
-      "command": "trade-discipline-mcp",
-      "args": [],
+      "command": "python",
+      "args": ["-m", "trade_discipline.mcp_server"],
       "enabled": true
     }
   }

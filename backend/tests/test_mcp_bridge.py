@@ -142,3 +142,33 @@ def test_name_collision_skipped(monkeypatch):
         assert asyncio.run(scenario()) == 0
     finally:
         tools.FUNCTIONS.pop("check_trade_discipline", None)
+
+
+def test_python_placeholder_resolves_to_interpreter():
+    """`python` 要解析成当前解释器：serverless 的 PATH 与本地不同。"""
+    import sys
+
+    assert mcp_bridge._resolve_command({"command": "python"}) == sys.executable
+    assert mcp_bridge._resolve_command({"command": "python3"}) == sys.executable
+    assert mcp_bridge._resolve_command({"command": "trade-discipline-mcp"}) == "trade-discipline-mcp"
+
+
+def test_stateless_mode_registers_and_calls(monkeypatch):
+    """serverless 模式：启动只短连一次发现 schema，调用时每次重连，stdio 协议不变。"""
+
+    async def scenario():
+        monkeypatch.setenv("MCP_STATELESS", "1")
+        n = await mcp_bridge.start()
+        try:
+            fn = tools.FUNCTIONS.get("check_trade_discipline")
+            assert fn is not None, "stateless 模式没注册工具"
+            result = await fn(**ARGS)
+            return n, result
+        finally:
+            await mcp_bridge.stop()
+
+    n, result = asyncio.run(scenario())
+    assert n == 1
+    assert result["ok"] is True
+    assert result["score"] == 45
+    assert "audit_summary" in result

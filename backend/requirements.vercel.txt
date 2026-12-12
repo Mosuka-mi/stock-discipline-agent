@@ -1,0 +1,8 @@
+# Vercel 部署用依赖清单：requirements.txt + 评分库（含 MCP 服务端）
+# Vercel 项目设置里把 Install Command 改成：
+#   pip install -r requirements.vercel.txt
+# 本地开发仍然用 editable 安装，不用这个文件。
+-r requirements.txt
+
+# 钉 commit：部署与本地验证的评分库版本一致
+trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@ed02fc0c378f7fd9014991d410cb0ee9aa379997

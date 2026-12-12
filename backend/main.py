@@ -23,16 +23,18 @@ from services.watch import watch_loop
 async def lifespan(app: FastAPI):
     # 外部 MCP 工具：连不上就跳过，不阻塞启动
     await mcp_bridge.start()
-    # 盯盘调度：进程内后台循环，随服务启停；单实例部署下足够
-    task = asyncio.create_task(watch_loop())
+    # 盯盘调度：进程内后台循环，随服务启停；serverless 部署必须关掉（WATCH_ENABLED=0）
+    watch_enabled = os.getenv("WATCH_ENABLED", "1") == "1"
+    task = asyncio.create_task(watch_loop()) if watch_enabled else None
     try:
         yield
     finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         await mcp_bridge.stop()
 
 
