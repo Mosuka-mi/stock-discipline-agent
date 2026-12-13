@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 import json
 import os
 import time
+from types import SimpleNamespace
 from sqlalchemy.exc import IntegrityError
 from openai import AsyncOpenAI
 import tools
@@ -17,6 +18,7 @@ from database import session
 from models import Message, Memory, Conversation, ToolCall, LlmCall
 from embeddings import embed
 from services import actions, circuit, compress, history, quota
+from services.chat_router import QuoteRoute, render_quote_answer, route_quote
 from services.memory_rank import category_label, score_memory
 from services.memory_outcome import load_outcome_factors
 from services.memory_query import build_memory_query, last_user_messages
@@ -32,8 +34,11 @@ LLM_CONNECT_TIMEOUT = float(os.getenv("LLM_CONNECT_TIMEOUT", "10"))
 LLM_READ_TIMEOUT = float(os.getenv("LLM_READ_TIMEOUT", "90"))
 TOOL_TIMEOUT = float(os.getenv("TOOL_TIMEOUT", "60"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
+# 行情直连：命中「单一标的 + 明确行情意图」时跳过双阶段，直接调 get_quote 出模板答案
+QUOTE_FAST_PATH_ENABLED = os.getenv("CHAT_QUOTE_FAST_PATH", "1") == "1"
 print(f"[chat] 超时配置: LLM connect={LLM_CONNECT_TIMEOUT:g}s read={LLM_READ_TIMEOUT:g}s "
       f"retries={LLM_MAX_RETRIES} tool={TOOL_TIMEOUT:g}s")
+print(f"[chat] 行情直连: {'on' if QUOTE_FAST_PATH_ENABLED else 'off'}")
 
 client = AsyncOpenAI(
         api_key=os.getenv("Qwen_API_KEY"),
@@ -132,6 +137,7 @@ SYSTEM_PROMPT = """你是"股票分析助手"，一个帮助用户分析 A 股�
 - 任何具体的行情、价格、涨跌数据，必须先调用 get_quote 查询后再回答，严禁凭记忆编造数字。
 - 用户提到"我的持仓 / 我持有的股票"时，调用 get_holdings 获取真实持仓，不要凭空猜测。
 - get_quote 支持个股与指数：个股用 6 位代码（如 600519、000001）；指数用带后缀的完整代码（上证指数 000001.SH、深证成指 399001.SZ、创业板指 399006.SZ、沪深300 000300.SH），也接受指数中文名。裸代码 000001 是平安银行，上证指数必须写 000001.SH。
+- get_quote 支持可选 date（YYYY-MM-DD）查指定交易日；用户说"昨天/前天/上周五/12月12日"时先换算成日期再传；不传则返回最新一条日K。换算不准就只传 code，不要编日期。
 - 数据源是免费的日K线数据，不是实时行情：回答时说明数据对应的日期，禁止宣称"实时"。
 - 工具返回 error（如"未查询到"）时，如实告知用户查不到，绝不用编造的数据替代。
 - 涉及机构研报观点、评级、目标价、盈利预测、行业分析时，先调用 search_docs 检索知识库；知识库没有覆盖再用 web_search 补充，并说明来源。引用研报时标注机构与日期，知识库没有的内容不要编造。
@@ -321,6 +327,123 @@ def _usage_dict(usage) -> dict:
     }
 
 
+def _save_tool_call(conversation_id, message_id, tool_name, args, result, status, latency_ms) -> None:
+    """工具台账落库；失败只打日志，不影响回答。"""
+    if not (conversation_id and message_id):
+        return
+    try:
+        with session() as s:
+            s.add(ToolCall(
+                conversation_id=conversation_id,
+                message_id=message_id,
+                tool_name=tool_name,
+                args=json.dumps(args, ensure_ascii=False, default=str),
+                result=json.dumps(result, ensure_ascii=False, default=str),
+                status=status,
+                latency_ms=latency_ms,
+            ))
+            s.commit()
+    except Exception as e:
+        print(f"[trace] 工具记录落库失败: {e}")
+
+
+def _save_message_outcome(message_id, content, status, request_started, first_token_ms) -> None:
+    """消息终态落库；失败只打日志，不影响已经推给前端的流。"""
+    if not message_id:
+        return
+    try:
+        with session() as s:
+            m = s.get(Message, message_id)
+            if m:
+                m.content = content
+                m.status = status
+                m.latency_ms = int((time.perf_counter() - request_started) * 1000)
+                m.first_token_ms = first_token_ms
+                s.commit()
+    except Exception as e:
+        print(f"[chat] 更新消息终态失败: {e}")
+
+
+async def _quote_fast_gen(
+    route: QuoteRoute,
+    *,
+    user: UserRef,
+    conversation_id,
+    placeholder_id,
+    request_started: float,
+):
+    """行情直连：执行 get_quote → 模板回答，不经过任何 LLM。
+
+    SSE 事件、工具台账、消息终态与双阶段路径保持一致，前端无需区分。
+    """
+    uid_token = current_user_id.set(user.id)
+    acc = ""
+    first_token_ms = None
+    error_note = None
+    try:
+        call_args = {"code": route.code}
+        if route.date:
+            call_args["date"] = route.date
+        call = SimpleNamespace(
+            function=SimpleNamespace(
+                name="get_quote",
+                arguments=json.dumps(call_args, ensure_ascii=False),
+            )
+        )
+        result, tool_status, latency_ms, args = await _run_tool_call(call)
+        _save_tool_call(
+            conversation_id, placeholder_id, "get_quote",
+            args, result, tool_status, latency_ms,
+        )
+        yield _sse({
+            "type": "tool",
+            "tool_name": "get_quote",
+            "status": tool_status,
+            "latency_ms": latency_ms,
+            "args": args,
+            "result": result,
+        })
+
+        acc = render_quote_answer(route, result)
+        first_token_ms = int((time.perf_counter() - request_started) * 1000)
+        yield _sse({"type": "delta", "content": acc})
+        yield _sse({
+            "type": "usage",
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+            "latency_ms": int((time.perf_counter() - request_started) * 1000),
+            "first_token_ms": first_token_ms,
+            "route": "quote_direct",
+        })
+        yield _sse({"type": "done", "status": "completed"})
+    except Exception as e:
+        traceback.print_exc()
+        print(f"[chat] 行情直连失败: {type(e).__name__}: {e}", flush=True)
+        error_note = "行情查询失败，请稍后重试。"
+        if acc:
+            acc += f"\n\n[生成中断：{error_note}]"
+            tail = f"\n\n[生成中断：{error_note}]"
+        else:
+            acc = error_note
+            tail = error_note
+        yield _sse({"type": "delta", "content": tail})
+        yield _sse({"type": "done", "status": "failed"})
+    finally:
+        current_user_id.reset(uid_token)
+        if placeholder_id:
+            exc = sys.exc_info()[1]
+            if exc is None:
+                outcome = "failed" if error_note else "completed"
+            elif isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
+                outcome = "interrupted"
+            else:
+                outcome = "failed"
+            _save_message_outcome(
+                placeholder_id, acc, outcome, request_started, first_token_ms
+            )
+
+
 @router.post("/chat")
 async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
     conversation_id = payload.get("conversation_id")
@@ -389,6 +512,32 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
                 s.add(m)
                 s.commit()
                 placeholder_id = m.id
+
+    # 行情直连：命中规则时跳过历史/摘要/记忆注入/双阶段 LLM，直接调 get_quote 出模板答案。
+    # 放在消息占位之后，幂等/重试/会话归属逻辑与双阶段路径完全共用。
+    if QUOTE_FAST_PATH_ENABLED:
+        try:
+            quote_route = route_quote(user_text, deep_think=bool(payload.get("deepThink")))
+        except Exception as e:
+            # 路由是增强项：任何异常都回退双阶段，不能让行情直连拖垮整个聊天
+            print(f"[route] 行情直连路由失败，回退双阶段: {type(e).__name__}: {e}")
+            quote_route = None
+        if quote_route is not None:
+            print(
+                f"[route] quote_direct code={quote_route.code} "
+                f"date={quote_route.date or 'latest'} source={quote_route.source}"
+            )
+            return StreamingResponse(
+                _quote_fast_gen(
+                    quote_route,
+                    user=user,
+                    conversation_id=conversation_id,
+                    placeholder_id=placeholder_id,
+                    request_started=request_started,
+                ),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
 
     # 视图组装：历史一律从库里重建（失败/中断的答复在一处过滤）→ 滚动压缩只动喂模型的视图。
     # 本轮问题不进 db_history，最后显式追加——两种路径下它都是"游标之外"的最后一条。
@@ -759,17 +908,9 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
                     outcome = "interrupted"   # 客户端中途断开
                 else:
                     outcome = "failed"        # 上游API炸了/其他错误
-                try:
-                    with session() as s:
-                        m = s.get(Message, placeholder_id)
-                        if m:
-                            m.content = acc
-                            m.status = outcome
-                            m.latency_ms = int((time.perf_counter() - request_started) * 1000)
-                            m.first_token_ms = first_token_ms
-                            s.commit()
-                except Exception as e:
-                    print(f"[chat] 更新消息终态失败: {e}")
+                _save_message_outcome(
+                    placeholder_id, acc, outcome, request_started, first_token_ms
+                )
 
 
     return StreamingResponse(

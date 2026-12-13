@@ -1,24 +1,22 @@
 from tools import register_tool
 from tickflow import TickFlow
 import re
+from datetime import date as date_cls, datetime
+
+from services.symbols import INDEX_ALIASES
 
 tf = TickFlow.free()
 
-# 常用指数别名 → TickFlow 全代码（指数与个股存在代码冲突：000001 既是平安银行(.SZ)也是上证指数(.SH)）
-INDEX_ALIASES = {
-    "上证指数": "000001.SH", "上证综指": "000001.SH", "沪指": "000001.SH",
-    "深证成指": "399001.SZ", "深成指": "399001.SZ",
-    "创业板指": "399006.SZ", "创业板": "399006.SZ",
-    "沪深300": "000300.SH", "上证50": "000016.SH",
-    "中证500": "000905.SH", "中证1000": "000852.SH",
-}
+# 指数别名与聊天直连路由共用 services/symbols.py，避免两处各维护一份
 
 Schema = {
     "type": "function",
     "function": {
         "name": "get_quote",
         "description": (
-            "查询股票或指数的日K行情（最后一条已收盘数据）。"
+            "查询股票或指数的日K行情。默认返回最新一条已收盘数据；"
+            "传 date（YYYY-MM-DD）可查指定交易日；若当天休市或无数据，"
+            "返回此前最近交易日并带 date_note。"
             "股票用 6 位代码（如 600519、000001）；指数用带市场后缀的完整代码"
             "（上证指数 000001.SH、深证成指 399001.SZ、创业板指 399006.SZ、沪深300 000300.SH、"
             "上证50 000016.SH、中证500 000905.SH、中证1000 000852.SH），也接受指数中文名。"
@@ -30,7 +28,11 @@ Schema = {
                 "code": {
                     "type": "string",
                     "description": "股票代码（如 600519）或指数代码/中文名（如 000001.SH、上证指数）",
-                }
+                },
+                "date": {
+                    "type": "string",
+                    "description": "可选。指定交易日，格式 YYYY-MM-DD；不传则返回最新一条日K。",
+                },
             },
             "required": ["code"],
         },
@@ -56,17 +58,61 @@ def _resolve_symbol(code: str) -> str | None:
 
 
 @register_tool(Schema)
-def get_quote(code: str) -> dict:
+def get_quote(code: str, date: str | None = None) -> dict:
     symbol = _resolve_symbol(code)
     if symbol is None:
         return {"error": f"无法识别的代码 {code}；指数请使用带后缀的代码，如 000001.SH"}
 
-    df = tf.klines.get(symbol, period="1d", count=1, as_dataframe=True)
+    target = None
+    if date:
+        try:
+            target = datetime.strptime(date.strip(), "%Y-%m-%d").date()
+        except (ValueError, AttributeError):
+            return {"error": "date 参数格式应为 YYYY-MM-DD"}
+        if target > date_cls.today():
+            return {"error": f"{target.isoformat()} 是未来日期，暂无行情数据"}
+
+    # 指定日期要多取一段，才能覆盖「昨天/前天/上周五」并判断当天是否休市
+    count = 250 if target is not None else 1
+    df = tf.klines.get(symbol, period="1d", count=count, as_dataframe=True)
     if df is None or df.empty:
         return {"error": f"未查询到代码 {code} 的行情"}
 
+    if target is not None:
+        if "trade_date" in df.columns:
+            dates = [str(v)[:10] for v in df["trade_date"]]
+        elif "timestamp" in df.columns:
+            dates = [
+                datetime.fromtimestamp(int(v) / 1000).date().isoformat()
+                for v in df["timestamp"]
+            ]
+        else:
+            dates = [str(v)[:10] for v in df.index]
+
+        target_iso = target.isoformat()
+        exact = [i for i, d in enumerate(dates) if d == target_iso]
+        prior = [i for i, d in enumerate(dates) if d < target_iso]
+        if exact:
+            row = df.iloc[exact[-1]].to_dict()
+            row["trade_date"] = target_iso
+            row["requested_date"] = target_iso
+            row["is_requested_date"] = True
+            row["date_note"] = f"已返回 {target_iso} 的日K"
+        elif prior:
+            row = df.iloc[prior[-1]].to_dict()
+            actual = dates[prior[-1]]
+            row["trade_date"] = actual
+            row["requested_date"] = target_iso
+            row["is_requested_date"] = False
+            row["date_note"] = f"{target_iso} 休市或无数据，已返回此前最近交易日 {actual}"
+        else:
+            return {
+                "error": f"未查询到 {target_iso} 及之前的行情（仅支持最近约250个交易日）"
+            }
+    else:
+        row = df.iloc[-1].to_dict()
+
     # 拍平为单个 dict（原来返回 列→{行号: 值} 的嵌套结构，模型读起来别扭）
-    row = df.iloc[-1].to_dict()
     row.pop("timestamp", None)
     row.pop("trade_time", None)
     # numpy 标量转原生 Python，避免 JSON 序列化问题
