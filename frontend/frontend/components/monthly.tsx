@@ -432,7 +432,7 @@ export default function Monthly() {
                   <div className="px-5 py-4">
                     <h3 className="font-medium text-gray-800">个股分布</h3>
                     <p className="mt-1 text-xs text-gray-400">
-                      按交易笔数排序；非合规 = risky / violation
+                      按交易笔数排序；非合规 = 有风险 / 硬性违规
                     </p>
                   </div>
                   <table className="w-full text-sm">
@@ -449,7 +449,7 @@ export default function Monthly() {
                         <tr key={s.code} className="border-b border-gray-50 last:border-0">
                           <td className="px-5 py-3 text-gray-800">
                             {s.name || "—"}
-                            <span className="ml-2 text-xs text-gray-400">{s.code}</span>
+                            <span className="ml-2 text-xs text-gray-400">（{s.code}）</span>
                           </td>
                           <td className="px-5 py-3 text-right text-gray-600">{s.count}</td>
                           <td className={`px-5 py-3 text-right ${
@@ -469,7 +469,7 @@ export default function Monthly() {
                 <div className="px-5 py-4">
                   <h3 className="font-medium text-gray-800">合规 vs 不合规（仅买入笔，T+5）</h3>
                   <p className="mt-1 text-xs text-gray-400">
-                    合规 = verdict ok；不合规 = risky / violation；基准为沪深300
+                    合规 = 判定为合规；不合规 = 有风险 / 硬性违规；基准为沪深300
                   </p>
                 </div>
                 <table className="w-full text-sm">
