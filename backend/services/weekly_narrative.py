@@ -12,8 +12,14 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from typing import Any
+
+from services.narrative_common import (
+    DISCLAIMER,
+    check_texts,
+    extract_json,
+    get_client,
+)
 
 __all__ = [
     "FIELDS",
@@ -37,16 +43,6 @@ FIELDS = (
     "data_gaps",
     "disclaimer",
 )
-
-DISCLAIMER = "本报告由规则统计与模型叙事生成，不构成投资建议；行情与评分均可追溯。"
-
-_ADVICE = re.compile(
-    r"(?:建议|应当|应该|务必|推荐)[^。；\n]{0,8}?(?:买入|卖出|加仓|减仓|清仓|抄底|追高|目标价|止损价)"
-    r"|目标价|止损价"
-)
-
-# 前面不是数字/字母时才把 '-' 当负号：日期 2026-09-07 里的 -09 不是数字 -9
-_NUMBER = re.compile(r"(?<![\dA-Za-z])-?\d+(?:\.\d+)?")
 
 SYSTEM_PROMPT = """你是交易纪律周报助手。你的任务是把已经算好的统计数据讲清楚，不是重新判分、不是推荐股票。
 
@@ -123,72 +119,6 @@ def build_messages(
     ]
 
 
-def _extract_json(text: str) -> dict:
-    raw = (text or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
-    start, end = raw.find("{"), raw.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("模型输出里没有 JSON 对象")
-    try:
-        payload = json.loads(raw[start:end + 1])
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"JSON 无法解析：{exc}") from exc
-    if not isinstance(payload, dict):
-        raise ValueError("顶层必须是对象")
-    return payload
-
-
-def _norm_number(token: str) -> str:
-    token = token.strip().replace(",", "").replace("%", "").replace("+", "")
-    try:
-        value = float(token)
-    except ValueError:
-        return token
-    if value == int(value):
-        return str(int(value))
-    return f"{value:.4f}".rstrip("0").rstrip(".")
-
-
-def _allowed_numbers(
-    report: dict,
-    trades: list[dict],
-    prev_report: dict | None = None,
-) -> set[str]:
-    blobs = [
-        json.dumps(report, ensure_ascii=False),
-        json.dumps(trades, ensure_ascii=False, default=str),
-    ]
-    if prev_report:
-        blobs.append(json.dumps(prev_report, ensure_ascii=False, default=str))
-
-    allowed: set[str] = set()
-    for blob in blobs:
-        allowed |= {_norm_number(x) for x in _NUMBER.findall(blob)}
-
-    # 叙事会做简单环比（本周 70 - 上周 5 = 多 65 分），这些推导值也应放行；
-    # 只允许「输入里两个数」的和/差/均值，避免整段数字随便编。
-    values = []
-    for token in allowed:
-        try:
-            values.append(float(token))
-        except ValueError:
-            continue
-    derived: set[str] = set()
-    for i, a in enumerate(values):
-        for b in values[i + 1:]:
-            derived.add(_norm_number(str(a + b)))
-            derived.add(_norm_number(str(a - b)))
-            derived.add(_norm_number(str(b - a)))
-            derived.add(_norm_number(str(round((a + b) / 2, 4))))
-    allowed |= derived
-
-    # 序数、阈值、星期等常见整数；不在集合里的数字（如 987.65）会被判为编造
-    allowed |= {str(i) for i in range(0, 32)}
-    allowed |= {"100", "250", "20", "10", "5", "3"}
-    return allowed
-
-
 def parse_narrative(
     text: str,
     report: dict,
@@ -196,7 +126,7 @@ def parse_narrative(
     prev_report: dict | None = None,
 ) -> dict[str, Any]:
     """校验模型输出：字段齐全、非空、不给买卖建议、数字必须来自输入。"""
-    payload = _extract_json(text)
+    payload = extract_json(text)
 
     missing = [f for f in FIELDS if f not in payload]
     extra = [k for k in payload if k not in FIELDS]
@@ -217,21 +147,7 @@ def parse_narrative(
     if not payload["next_week_actions"]:
         raise ValueError("next_week_actions 不能为空")
 
-    for field in FIELDS:
-        value = payload[field]
-        texts = [value] if isinstance(value, str) else value
-        for item in texts:
-            if _ADVICE.search(item):
-                raise ValueError(f"{field} 含买卖建议/目标价，违反边界")
-
-    allowed = _allowed_numbers(report, trades, prev_report)
-    for field in FIELDS:
-        value = payload[field]
-        texts = [value] if isinstance(value, str) else value
-        for item in texts:
-            for token in _NUMBER.findall(item):
-                if _norm_number(token) not in allowed:
-                    raise ValueError(f"{field} 出现输入里没有的数字 {token}")
+    check_texts(payload, FIELDS, report, trades, prev_report)
     return payload
 
 
@@ -361,21 +277,6 @@ def fallback_narrative(
     }
 
 
-_client = None
-
-
-def _get_client():
-    global _client
-    if _client is None:
-        from openai import AsyncOpenAI
-
-        _client = AsyncOpenAI(
-            api_key=os.getenv("Qwen_API_KEY"),
-            base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-        )
-    return _client
-
-
 async def generate_weekly_narrative(
     report: dict,
     trades: list[dict],
@@ -389,7 +290,7 @@ async def generate_weekly_narrative(
 
     for _ in range(2):
         try:
-            resp = await _get_client().chat.completions.create(
+            resp = await get_client().chat.completions.create(
                 model=model or os.getenv("MODEL"),
                 messages=messages,
                 temperature=0.2,

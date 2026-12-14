@@ -687,6 +687,42 @@ class WeeklyReport(base):
 
 
 # ---------------------------------------------------------------------------
+# AI 月报：一个月一份叙事结果，存储/缓存口径与 weekly_reports 相同。
+# 统计仍由 monthly_report 现算，这张表只存模型文案。
+# ---------------------------------------------------------------------------
+class MonthlyReport(base):
+    __tablename__ = "monthly_reports"
+    __table_args__ = (
+        UniqueConstraint("user_id", "month_start", name="uq_monthly_report_user_month"),
+        Index("ix_monthly_reports_user_id", "user_id"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    month_start = Column(Date, nullable=False, comment="当月 1 号；按自然月唯一")
+    min_sample = Column(Integer, nullable=False, default=5, comment="生成时的最小样本口径")
+    narrative = Column(JSONB, nullable=False, comment="固定 12 字段的月报叙事")
+    raw = Column(Text, nullable=True, comment="模型原始输出，校验失败时用于排查")
+    model = Column(String(100), nullable=True)
+    prompt_hash = Column(String(64), nullable=True, comment="sha256(prompt)：输入变没变一目了然")
+    fallback = Column(Boolean, nullable=False, default=False, comment="True=模型失败，存的是确定性文案")
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "month_start": self.month_start.isoformat() if self.month_start else None,
+            "min_sample": self.min_sample,
+            "narrative": self.narrative,
+            "model": self.model,
+            "prompt_hash": self.prompt_hash,
+            "fallback": self.fallback,
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None,
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else None,
+        }
+
+
+# ---------------------------------------------------------------------------
 # 板块热度：按「代码 + 交易日」落库，作为外部接口失败时的备用数据。
 # 与快照文件字段一致，读的时候数据库优先、文件兜底。
 # ---------------------------------------------------------------------------

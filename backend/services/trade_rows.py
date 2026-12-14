@@ -16,6 +16,7 @@ __all__ = [
     "to_weekly_row",
     "load_rows",
     "load_week_rows",
+    "load_month_rows",
     "load_prior_rows",
     "load_audit_rows",
 ]
@@ -100,6 +101,14 @@ def load_rows(user_id: int, start: date, end: date) -> list[dict]:
 def load_week_rows(user_id: int, week_start: date) -> list[dict]:
     """周报只需要一周的数据；多取一天边界由 weekly_report 再切一次。"""
     return load_rows(user_id, week_start, week_start + timedelta(days=6))
+
+
+def load_month_rows(user_id: int, month_start: date) -> list[dict]:
+    """月报按月取数；month_start 允许不是 1 号，内部归一到当月 1 号。"""
+    from services.monthly_report import month_bounds
+
+    start, end = month_bounds(month_start)
+    return load_rows(user_id, start, end)
 
 
 def load_prior_rows(user_id: int, before: datetime, limit: int = 60) -> list[dict]:

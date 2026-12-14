@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
+import ReportNarrative, { type NarrativeSection } from "@/components/report-narrative";
 import { API } from "@/lib/api";
 
 type GroupStats = {
@@ -248,6 +249,19 @@ export default function Weekly() {
 
   const c = report?.compliance;
   const o = report?.outcome;
+  const aiSections: NarrativeSection[] = ai?.narrative
+    ? [
+        { title: "本周概览", body: ai.narrative.overview },
+        { title: "纪律执行", body: ai.narrative.discipline_review },
+        { title: "行为模式", items: ai.narrative.behavior_patterns },
+        { title: "收益对照", body: ai.narrative.outcome_review },
+        { title: "最好的一笔", body: ai.narrative.best_trade },
+        { title: "最差的一笔", body: ai.narrative.worst_trade },
+        { title: "环比上周", body: ai.narrative.week_over_week },
+        { title: "下周纪律动作", items: ai.narrative.next_week_actions, ordered: true },
+        { title: "数据缺口", items: ai.narrative.data_gaps, tone: "warn" },
+      ]
+    : [];
 
   return (
     <div className="h-full overflow-y-auto px-6 py-6">
@@ -314,148 +328,20 @@ export default function Weekly() {
             </div>
           ) : (
             <>
-              {/* AI 周报：统计归规则，叙事归模型 */}
-              <div className="mb-6 rounded-2xl bg-slate-900 p-6 text-white shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <h3 className="text-base font-semibold">AI 周报解读</h3>
-                    <p className="mt-1 text-xs text-slate-300">
-                      数字由规则统计，文字由模型基于这些数字生成；不构成投资建议。
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {ai?.meta?.fallback && (
-                      <span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] text-amber-300">
-                        规则文案（模型未通过校验）
-                      </span>
-                    )}
-                    {ai?.meta?.stale && (
-                      <span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-[11px] text-sky-300">
-                        数据已变化
-                      </span>
-                    )}
-                    {ai?.cached && (
-                      <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-slate-300">
-                        已复用上次结果
-                      </span>
-                    )}
-                    <button
-                      onClick={() => generateAi(Boolean(ai?.narrative))}
-                      disabled={aiLoading || report.count.total === 0}
-                      className="rounded-lg bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100 disabled:opacity-50"
-                    >
-                      {aiLoading ? "生成中…" : ai?.narrative ? "重新生成" : "生成 AI 周报"}
-                    </button>
-                  </div>
-                </div>
-
-                {aiLoading && (
-                  <p className="mt-4 text-sm text-slate-300">
-                    模型正在读这一周的数据，通常 10~30 秒…
-                  </p>
-                )}
-                {aiError && <p className="mt-3 text-xs text-amber-300">{aiError}</p>}
-
-                {ai?.narrative ? (
-                  <article className="mt-5">
-                    <p className="text-lg font-semibold leading-relaxed">{ai.narrative.headline}</p>
-                    <p className="mt-3 text-sm leading-6 text-slate-200">{ai.narrative.overview}</p>
-
-                    <section className="mt-5 border-t border-white/10 pt-4">
-                      <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                        纪律执行
-                      </h4>
-                      <p className="mt-2 text-sm leading-6 text-slate-200">
-                        {ai.narrative.discipline_review}
-                      </p>
-                    </section>
-
-                    <section className="mt-4 border-t border-white/10 pt-4">
-                      <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                        行为模式
-                      </h4>
-                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-200">
-                        {ai.narrative.behavior_patterns.map((p, i) => (
-                          <li key={i}>{p}</li>
-                        ))}
-                      </ul>
-                    </section>
-
-                    <section className="mt-4 border-t border-white/10 pt-4">
-                      <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                        收益对照
-                      </h4>
-                      <p className="mt-2 text-sm leading-6 text-slate-200">
-                        {ai.narrative.outcome_review}
-                      </p>
-                    </section>
-
-                    <div className="mt-4 grid gap-4 border-t border-white/10 pt-4 md:grid-cols-2">
-                      <div>
-                        <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                          最好的一笔
-                        </h4>
-                        <p className="mt-2 text-sm leading-6 text-emerald-300">
-                          {ai.narrative.best_trade}
-                        </p>
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                          最差的一笔
-                        </h4>
-                        <p className="mt-2 text-sm leading-6 text-rose-300">
-                          {ai.narrative.worst_trade}
-                        </p>
-                      </div>
-                    </div>
-
-                    <section className="mt-4 border-t border-white/10 pt-4">
-                      <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                        环比上周
-                      </h4>
-                      <p className="mt-2 text-sm leading-6 text-slate-200">
-                        {ai.narrative.week_over_week}
-                      </p>
-                    </section>
-
-                    <section className="mt-4 border-t border-white/10 pt-4">
-                      <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                        下周纪律动作
-                      </h4>
-                      <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-slate-200">
-                        {ai.narrative.next_week_actions.map((p, i) => (
-                          <li key={i}>{p}</li>
-                        ))}
-                      </ol>
-                    </section>
-
-                    {ai.narrative.data_gaps.length > 0 && (
-                      <section className="mt-4 border-t border-white/10 pt-4">
-                        <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                          数据缺口
-                        </h4>
-                        <ul className="mt-2 space-y-1 text-xs leading-5 text-amber-200/90">
-                          {ai.narrative.data_gaps.map((p, i) => (
-                            <li key={i}>· {p}</li>
-                          ))}
-                        </ul>
-                      </section>
-                    )}
-
-                    <p className="mt-5 border-t border-white/10 pt-3 text-[11px] text-slate-400">
-                      {ai.narrative.disclaimer}
-                      {ai.meta?.model && ` · 模型 ${ai.meta.model}`}
-                      {ai.meta?.updated_at && ` · 生成于 ${ai.meta.updated_at}`}
-                    </p>
-                  </article>
-                ) : (
-                  !aiLoading && (
-                    <p className="mt-4 text-sm text-slate-300">
-                      还没有生成。点右上角「生成 AI 周报」，模型会基于本周统计写一份完整的文字周报。
-                    </p>
-                  )
-                )}
-              </div>
+              <ReportNarrative
+                title="AI 周报解读"
+                subtitle="数字由规则统计，文字由模型基于这些数字生成；不构成投资建议。"
+                headline={ai?.narrative?.headline}
+                sections={aiSections}
+                disclaimer={ai?.narrative?.disclaimer}
+                meta={ai?.meta}
+                cached={ai?.cached}
+                loading={aiLoading}
+                error={aiError}
+                hasNarrative={Boolean(ai?.narrative)}
+                onGenerate={() => generateAi(Boolean(ai?.narrative))}
+                emptyHint="还没有生成。点右上角「生成报告」，模型会基于本周统计写一份完整的文字周报。"
+              />
 
               <h3 className="mb-3 text-sm font-medium text-gray-500">统计明细</h3>
 

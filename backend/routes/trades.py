@@ -17,15 +17,25 @@ from pydantic import BaseModel, ValidationError
 
 from auth import UserRef, get_current_user
 from database import session
-from models import Holding, TradeLog, TradeOutcome, TradePostmortem, WeeklyReport
+from models import (
+    Holding, MonthlyReport, TradeLog, TradeOutcome, TradePostmortem, WeeklyReport,
+)
 from services import industry as industry_svc
 from services import portfolio_context, sector_heat as sector_heat_svc, trade_percentile
 from services.sector_heat_store import load_for_code as load_heat_from_db
 from services.postmortem import evaluate_postmortem, review_text_from_row
-from services.trade_rows import intraday_pos, load_audit_rows, load_prior_rows, load_rows, load_week_rows
+from services.trade_rows import (
+    intraday_pos, load_audit_rows, load_month_rows, load_prior_rows, load_rows,
+    load_week_rows,
+)
 from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
 from services.weekly_narrative import build_messages, generate_weekly_narrative
+from services.monthly_report import build_monthly
+from services.monthly_narrative import (
+    build_messages as build_monthly_messages,
+    generate_monthly_narrative,
+)
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
 from services.near_miss import build_near_miss
@@ -220,7 +230,9 @@ def _narrative_input(
     return report, trades, prev_report, messages, digest
 
 
-def _stored_payload(report: dict, stored: WeeklyReport | None, digest: str) -> dict:
+def _stored_payload(
+    report: dict, stored: WeeklyReport | MonthlyReport | None, digest: str
+) -> dict:
     meta = stored.to_dict() if stored else None
     if meta is not None:
         meta["stale"] = bool(stored.prompt_hash and stored.prompt_hash != digest)
@@ -307,6 +319,138 @@ async def generate_weekly_ai_report(
         )
         if row is None:
             row = WeeklyReport(user_id=user.id, week_start=week_start)
+            s.add(row)
+        row.min_sample = min_sample
+        row.narrative = result["narrative"]
+        row.raw = result.get("raw")
+        row.model = result.get("model")
+        row.prompt_hash = digest
+        row.fallback = bool(result.get("fallback"))
+        row.updated_at = datetime.now()
+        s.commit()
+        stored = row.to_dict()
+
+    return {
+        "ok": True,
+        "data": {
+            "report": report,
+            "narrative": stored["narrative"],
+            "meta": {**stored, "stale": False},
+            "prompt_hash": digest,
+            "cached": False,
+            "fallback_reason": result.get("fallback_reason"),
+        },
+    }
+
+
+def _prev_month_summary(user_id: int, month_start: date, min_sample: int) -> dict | None:
+    prev_start = (month_start.replace(day=1) - timedelta(days=1)).replace(day=1)
+    prev = build_monthly(
+        load_month_rows(user_id, prev_start), prev_start, min_sample=min_sample
+    )
+    if prev["count"]["total"] == 0:
+        return None
+    return {
+        "month": prev["month"],
+        "count": prev["count"],
+        "compliance": prev["compliance"],
+        "top_rules": prev["top_rules"][:5],
+        "outcome": prev["outcome"],
+        "score": prev["score"],
+        "pending": prev["pending"],
+        "penalty_total": prev["penalty_total"],
+    }
+
+
+def _monthly_input(
+    user_id: int, month_start: date, min_sample: int
+) -> tuple[dict, list[dict], dict | None, list[dict], str]:
+    month_start = month_start.replace(day=1)
+    rows = load_month_rows(user_id, month_start)
+    report = build_monthly(rows, month_start, min_sample=min_sample)
+    trades = _narrative_trades(rows)
+    prev_report = _prev_month_summary(user_id, month_start, min_sample)
+    messages = build_monthly_messages(report, trades, prev_report)
+    digest = hashlib.sha256(
+        json.dumps(messages, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return report, trades, prev_report, messages, digest
+
+
+@router.get("/trades/monthly")
+def monthly_report(
+    month_start: date,
+    min_sample: int = 5,
+    user: UserRef = Depends(get_current_user),
+):
+    return build_monthly(
+        load_month_rows(user.id, month_start), month_start, min_sample=min_sample
+    )
+
+
+@router.get("/trades/monthly/report")
+def monthly_ai_report(
+    month_start: date,
+    min_sample: int = 5,
+    user: UserRef = Depends(get_current_user),
+):
+    """读已生成的 AI 月报；统计现算，prompt 变了给 stale=True。"""
+    month_start = month_start.replace(day=1)
+    report, _, _, _, digest = _monthly_input(user.id, month_start, min_sample)
+    with session() as s:
+        stored = (
+            s.query(MonthlyReport)
+            .filter_by(user_id=user.id, month_start=month_start)
+            .first()
+        )
+        if stored is not None:
+            s.expunge(stored)
+    return {"ok": True, "data": _stored_payload(report, stored, digest)}
+
+
+@router.post("/trades/monthly/report")
+async def generate_monthly_ai_report(
+    month_start: date,
+    min_sample: int = 5,
+    force: bool = False,
+    user: UserRef = Depends(get_current_user),
+):
+    """生成/重新生成 AI 月报；输入没变复用，force=True 强制重跑。"""
+    month_start = month_start.replace(day=1)
+    report, trades, prev_report, _, digest = _monthly_input(
+        user.id, month_start, min_sample
+    )
+    if report["count"]["total"] == 0:
+        raise HTTPException(status_code=400, detail="当月没有交易，无法生成月报")
+
+    with session() as s:
+        stored = (
+            s.query(MonthlyReport)
+            .filter_by(user_id=user.id, month_start=month_start)
+            .first()
+        )
+        if (
+            stored is not None
+            and stored.prompt_hash == digest
+            and not stored.fallback
+            and not force
+        ):
+            s.expunge(stored)
+            return {
+                "ok": True,
+                "data": {**_stored_payload(report, stored, digest), "cached": True},
+            }
+
+    result = await generate_monthly_narrative(report, trades, prev_report)
+
+    with session() as s:
+        row = (
+            s.query(MonthlyReport)
+            .filter_by(user_id=user.id, month_start=month_start)
+            .first()
+        )
+        if row is None:
+            row = MonthlyReport(user_id=user.id, month_start=month_start)
             s.add(row)
         row.min_sample = min_sample
         row.narrative = result["narrative"]
