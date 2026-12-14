@@ -651,6 +651,42 @@ class TradePostmortem(base):
 
 
 # ---------------------------------------------------------------------------
+# AI 周报：一周一份叙事结果。统计仍由 weekly_report 现算，这张表只存模型文案。
+# 输入没变（prompt_hash 相同）时直接复用，避免同一周重复烧 token。
+# ---------------------------------------------------------------------------
+class WeeklyReport(base):
+    __tablename__ = "weekly_reports"
+    __table_args__ = (
+        UniqueConstraint("user_id", "week_start", name="uq_weekly_report_user_week"),
+        Index("ix_weekly_reports_user_id", "user_id"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    week_start = Column(Date, nullable=False, comment="周一；按自然周唯一")
+    min_sample = Column(Integer, nullable=False, default=5, comment="生成时的最小样本口径")
+    narrative = Column(JSONB, nullable=False, comment="固定 11 字段的周报叙事")
+    raw = Column(Text, nullable=True, comment="模型原始输出，校验失败时用于排查")
+    model = Column(String(100), nullable=True)
+    prompt_hash = Column(String(64), nullable=True, comment="sha256(prompt)：输入变没变一目了然")
+    fallback = Column(Boolean, nullable=False, default=False, comment="True=模型失败，存的是确定性文案")
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "week_start": self.week_start.isoformat() if self.week_start else None,
+            "min_sample": self.min_sample,
+            "narrative": self.narrative,
+            "model": self.model,
+            "prompt_hash": self.prompt_hash,
+            "fallback": self.fallback,
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None,
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else None,
+        }
+
+
+# ---------------------------------------------------------------------------
 # 板块热度：按「代码 + 交易日」落库，作为外部接口失败时的备用数据。
 # 与快照文件字段一致，读的时候数据库优先、文件兜底。
 # ---------------------------------------------------------------------------

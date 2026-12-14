@@ -42,6 +42,48 @@ def _group_stats(rows: list[dict]) -> dict | None:
     }
 
 
+def _score_stats(rows: list[dict]) -> dict:
+    scores = [int(r["score"]) for r in rows if r.get("score") is not None]
+    if not scores:
+        return {"mean": None, "min": None, "max": None}
+    return {
+        "mean": round(sum(scores) / len(scores), 1),
+        "min": min(scores),
+        "max": max(scores),
+    }
+
+
+def _by_day(rows: list[dict], week_start: date) -> list[dict]:
+    out = []
+    for i in range(7):
+        day = week_start + timedelta(days=i)
+        same = [r for r in rows if _day(r["ts"]) == day]
+        out.append({
+            "date": day.isoformat(),
+            "weekday": day.isoweekday(),
+            "total": len(same),
+            "buy": sum(1 for r in same if r.get("side") == "buy"),
+            "sell": sum(1 for r in same if r.get("side") == "sell"),
+            "violations": sum(1 for r in same if r.get("verdict") != "ok"),
+        })
+    return out
+
+
+def _by_stock(rows: list[dict]) -> list[dict]:
+    groups: dict[str, dict] = {}
+    for r in rows:
+        code = r.get("code") or "?"
+        item = groups.setdefault(code, {
+            "code": code, "name": r.get("name"), "count": 0,
+            "violations": 0, "penalty_sum": 0,
+        })
+        item["count"] += 1
+        if r.get("verdict") != "ok":
+            item["violations"] += 1
+        item["penalty_sum"] += sum(int(h.get("penalty") or 0) for h in r.get("hits") or [])
+    return sorted(groups.values(), key=lambda x: (-x["count"], x["code"]))
+
+
 def build_weekly(
     trades: list[dict],
     week_start: date,
@@ -65,6 +107,11 @@ def build_weekly(
                         "comparable": False},
             "pending": 0,
             "worst_trade": None,
+            "score": {"mean": None, "min": None, "max": None},
+            "by_day": _by_day(rows, week_start),
+            "by_stock": [],
+            "hits_total": 0,
+            "penalty_total": 0,
         }
 
     ok_rows = [r for r in rows if r.get("verdict") == "ok"]
@@ -133,4 +180,9 @@ def build_weekly(
         },
         "pending": sum(1 for r in rows if r.get("ret_t5") is None),
         "worst_trade": worst,
+        "score": _score_stats(rows),
+        "by_day": _by_day(rows, week_start),
+        "by_stock": _by_stock(rows),
+        "hits_total": sum(counter.values()),
+        "penalty_total": sum(penalty_sum.values()),
     }

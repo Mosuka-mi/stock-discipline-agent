@@ -141,3 +141,62 @@ def test_worst_trade_picks_deepest_drawdown():
 
     assert r["worst_trade"]["code"] == "000001"
     assert r["worst_trade"]["max_dd_5"] == -9.5
+
+
+def test_enriched_fields_present_even_when_empty():
+    r = build_weekly([], WEEK)
+
+    assert r["score"] == {"mean": None, "min": None, "max": None}
+    assert len(r["by_day"]) == 7
+    assert r["by_stock"] == []
+    assert r["hits_total"] == 0
+    assert r["penalty_total"] == 0
+
+
+def test_score_stats():
+    rows = [
+        {**_t(), "score": 100},
+        {**_t(), "score": 80},
+        {**_t(), "score": 60},
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert r["score"] == {"mean": 80.0, "min": 60, "max": 100}
+
+
+def test_by_day_covers_week_and_counts_verdicts():
+    rows = [
+        _t(day="2026-11-30"),
+        _t(day="2026-12-01"),
+        _t(day="2026-12-01", side="sell", verdict="risky"),
+        _t(day="2026-12-06", verdict="violation"),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    by_day = {d["date"]: d for d in r["by_day"]}
+    assert len(r["by_day"]) == 7
+    assert by_day["2026-11-30"]["total"] == 1
+    assert by_day["2026-12-01"]["total"] == 2
+    assert by_day["2026-12-01"]["buy"] == 1
+    assert by_day["2026-12-01"]["sell"] == 1
+    assert by_day["2026-12-01"]["violations"] == 1
+    assert by_day["2026-12-06"]["violations"] == 1
+    assert by_day["2026-12-02"]["total"] == 0
+
+
+def test_by_stock_sorted_by_count_then_code():
+    rows = [
+        _t(code="600519", hits=[{"rule": "chase_top", "penalty": 15}]),
+        _t(code="600519", verdict="risky", hits=[{"rule": "over_position", "penalty": 25}]),
+        _t(code="000001"),
+        _t(code="600036", verdict="violation", hits=[{"rule": "no_reason", "penalty": 5}]),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert [x["code"] for x in r["by_stock"]] == ["600519", "000001", "600036"]
+    top = r["by_stock"][0]
+    assert top["count"] == 2
+    assert top["violations"] == 1
+    assert top["penalty_sum"] == 40
+    assert r["hits_total"] == 3
+    assert r["penalty_total"] == 45

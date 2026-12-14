@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, or_
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ValidationError
 
 from auth import UserRef, get_current_user
 from database import session
-from models import Holding, TradeLog, TradeOutcome, TradePostmortem
+from models import Holding, TradeLog, TradeOutcome, TradePostmortem, WeeklyReport
 from services import industry as industry_svc
 from services import portfolio_context, sector_heat as sector_heat_svc, trade_percentile
 from services.sector_heat_store import load_for_code as load_heat_from_db
@@ -25,6 +25,7 @@ from services.postmortem import evaluate_postmortem, review_text_from_row
 from services.trade_rows import intraday_pos, load_audit_rows, load_prior_rows, load_rows, load_week_rows
 from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
+from services.weekly_narrative import build_messages, generate_weekly_narrative
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
 from services.near_miss import build_near_miss
@@ -153,6 +154,77 @@ def update_policy(payload: PolicyUpdate, user: UserRef = Depends(get_current_use
             raise HTTPException(status_code=400, detail=f"阈值不合法：{loc}: {first['msg']}")
 
 
+def _narrative_trades(rows: list[dict]) -> list[dict]:
+    """喂给模型的明细：只留证据字段，避免把整行含阈值/审计塞进 prompt。"""
+    out = []
+    for r in rows:
+        out.append({
+            "ts": r.get("ts"),
+            "code": r.get("code"),
+            "name": r.get("name"),
+            "side": r.get("side"),
+            "verdict": r.get("verdict"),
+            "score": r.get("score"),
+            "reason": r.get("reason"),
+            "ret_t5": r.get("ret_t5"),
+            "max_dd_5": r.get("max_dd_5"),
+            "hits": [
+                {
+                    "rule": h.get("rule"),
+                    "penalty": h.get("penalty"),
+                    "actual": h.get("actual"),
+                    "limit": h.get("limit"),
+                }
+                for h in r.get("hits") or []
+            ],
+        })
+    return out
+
+
+def _prev_week_summary(user_id: int, week_start: date, min_sample: int) -> dict | None:
+    prev_start = week_start - timedelta(days=7)
+    prev = build_weekly(load_week_rows(user_id, prev_start), prev_start, min_sample=min_sample)
+    if prev["count"]["total"] == 0:
+        return None
+    return {
+        "week": prev["week"],
+        "count": prev["count"],
+        "compliance": prev["compliance"],
+        "top_rules": prev["top_rules"][:5],
+        "outcome": prev["outcome"],
+        "score": prev["score"],
+        "pending": prev["pending"],
+        "penalty_total": prev["penalty_total"],
+    }
+
+
+def _narrative_input(
+    user_id: int, week_start: date, min_sample: int
+) -> tuple[dict, list[dict], dict | None, list[dict], str]:
+    """统计、明细、上周摘要、prompt、hash 一次算齐：GET 和 POST 共用同一口径。"""
+    rows = load_week_rows(user_id, week_start)
+    report = build_weekly(rows, week_start, min_sample=min_sample)
+    trades = _narrative_trades(rows)
+    prev_report = _prev_week_summary(user_id, week_start, min_sample)
+    messages = build_messages(report, trades, prev_report)
+    digest = hashlib.sha256(
+        json.dumps(messages, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return report, trades, prev_report, messages, digest
+
+
+def _stored_payload(report: dict, stored: WeeklyReport | None, digest: str) -> dict:
+    meta = stored.to_dict() if stored else None
+    if meta is not None:
+        meta["stale"] = bool(stored.prompt_hash and stored.prompt_hash != digest)
+    return {
+        "report": report,
+        "narrative": stored.narrative if stored else None,
+        "meta": meta,
+        "prompt_hash": digest,
+    }
+
+
 @router.get("/trades/weekly")
 def weekly_report(
     week_start: date,
@@ -161,6 +233,95 @@ def weekly_report(
 ):
     rows = load_week_rows(user.id, week_start)
     return build_weekly(rows, week_start, min_sample=min_sample)
+
+
+@router.get("/trades/weekly/report")
+def weekly_ai_report(
+    week_start: date,
+    min_sample: int = 5,
+    user: UserRef = Depends(get_current_user),
+):
+    """读已生成的 AI 周报；统计仍然现算，prompt 变了会给 stale=True。"""
+    report, _, _, _, digest = _narrative_input(user.id, week_start, min_sample)
+    with session() as s:
+        stored = (
+            s.query(WeeklyReport)
+            .filter_by(user_id=user.id, week_start=week_start)
+            .first()
+        )
+        if stored is not None:
+            s.expunge(stored)
+    return {"ok": True, "data": _stored_payload(report, stored, digest)}
+
+
+@router.post("/trades/weekly/report")
+async def generate_weekly_ai_report(
+    week_start: date,
+    min_sample: int = 5,
+    force: bool = False,
+    user: UserRef = Depends(get_current_user),
+):
+    """生成/重新生成 AI 周报。输入没变直接复用；force=True 强制重跑。
+
+    模型输出只存 weekly_reports，不回写任何交易数据；校验失败自动降级为
+    确定性文案并标 fallback=True，接口不会因为模型故障而不可用。
+    """
+    report, trades, prev_report, _, digest = _narrative_input(
+        user.id, week_start, min_sample
+    )
+    if report["count"]["total"] == 0:
+        raise HTTPException(status_code=400, detail="该周没有交易，无法生成周报")
+
+    with session() as s:
+        stored = (
+            s.query(WeeklyReport)
+            .filter_by(user_id=user.id, week_start=week_start)
+            .first()
+        )
+        if (
+            stored is not None
+            and stored.prompt_hash == digest
+            and not stored.fallback
+            and not force
+        ):
+            s.expunge(stored)
+            return {
+                "ok": True,
+                "data": {**_stored_payload(report, stored, digest), "cached": True},
+            }
+
+    result = await generate_weekly_narrative(report, trades, prev_report)
+
+    with session() as s:
+        row = (
+            s.query(WeeklyReport)
+            .filter_by(user_id=user.id, week_start=week_start)
+            .first()
+        )
+        if row is None:
+            row = WeeklyReport(user_id=user.id, week_start=week_start)
+            s.add(row)
+        row.min_sample = min_sample
+        row.narrative = result["narrative"]
+        row.raw = result.get("raw")
+        row.model = result.get("model")
+        row.prompt_hash = digest
+        row.fallback = bool(result.get("fallback"))
+        row.updated_at = datetime.now()
+        s.commit()
+        stored = row.to_dict()
+
+    return {
+        "ok": True,
+        "data": {
+            "report": report,
+            "narrative": stored["narrative"],
+            "meta": {**stored, "stale": False},
+            "prompt_hash": digest,
+            "cached": False,
+            "fallback_reason": result.get("fallback_reason"),
+        },
+    }
 
 
 @router.post("/trades/weekly/reflection")

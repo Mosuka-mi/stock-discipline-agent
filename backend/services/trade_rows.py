@@ -50,6 +50,7 @@ def to_weekly_row(trade: dict, outcome: dict | None = None) -> dict:
         "verdict": trade.get("verdict"),
         "hits": trade.get("hits") or [],
         "score": trade.get("score"),
+        "reason": trade.get("reason"),
         "ret_t1": _f(outcome.get("ret_t1")),
         "ret_t3": _f(outcome.get("ret_t3")),
         "ret_t5": _f(outcome.get("ret_t5")),
