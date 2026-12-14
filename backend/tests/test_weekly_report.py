@@ -179,8 +179,8 @@ def test_by_day_covers_week_and_counts_verdicts():
     assert by_day["2026-12-01"]["total"] == 2
     assert by_day["2026-12-01"]["buy"] == 1
     assert by_day["2026-12-01"]["sell"] == 1
-    assert by_day["2026-12-01"]["violations"] == 1
-    assert by_day["2026-12-06"]["violations"] == 1
+    assert by_day["2026-12-01"]["flagged"] == 1
+    assert by_day["2026-12-06"]["flagged"] == 1
     assert by_day["2026-12-02"]["total"] == 0
 
 
@@ -196,7 +196,7 @@ def test_by_stock_sorted_by_count_then_code():
     assert [x["code"] for x in r["by_stock"]] == ["600519", "000001", "600036"]
     top = r["by_stock"][0]
     assert top["count"] == 2
-    assert top["violations"] == 1
+    assert top["flagged"] == 1
     assert top["penalty_sum"] == 40
     assert r["hits_total"] == 3
     assert r["penalty_total"] == 45

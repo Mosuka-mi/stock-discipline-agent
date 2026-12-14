@@ -64,7 +64,7 @@ def _by_day(rows: list[dict], week_start: date) -> list[dict]:
             "total": len(same),
             "buy": sum(1 for r in same if r.get("side") == "buy"),
             "sell": sum(1 for r in same if r.get("side") == "sell"),
-            "violations": sum(1 for r in same if r.get("verdict") != "ok"),
+            "flagged": sum(1 for r in same if r.get("verdict") != "ok"),
         })
     return out
 
@@ -75,11 +75,11 @@ def _by_stock(rows: list[dict]) -> list[dict]:
         code = r.get("code") or "?"
         item = groups.setdefault(code, {
             "code": code, "name": r.get("name"), "count": 0,
-            "violations": 0, "penalty_sum": 0,
+            "flagged": 0, "penalty_sum": 0,
         })
         item["count"] += 1
         if r.get("verdict") != "ok":
-            item["violations"] += 1
+            item["flagged"] += 1
         item["penalty_sum"] += sum(int(h.get("penalty") or 0) for h in r.get("hits") or [])
     return sorted(groups.values(), key=lambda x: (-x["count"], x["code"]))
 

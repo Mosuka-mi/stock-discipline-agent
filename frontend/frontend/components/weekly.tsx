@@ -36,13 +36,13 @@ type WeeklyReport = {
     total: number;
     buy: number;
     sell: number;
-    violations: number;
+    flagged: number;
   }[];
   by_stock: {
     code: string;
     name: string | null;
     count: number;
-    violations: number;
+    flagged: number;
     penalty_sum: number;
   }[];
   hits_total: number;
@@ -511,7 +511,7 @@ export default function Weekly() {
                       <div
                         key={d.date}
                         className={`rounded-xl p-3 ${
-                          d.violations > 0 ? "bg-red-50/70" : d.total > 0 ? "bg-gray-50" : "bg-gray-50/40"
+                          d.flagged > 0 ? "bg-red-50/70" : d.total > 0 ? "bg-gray-50" : "bg-gray-50/40"
                         }`}
                       >
                         <p className="text-[11px] text-gray-400">
@@ -521,8 +521,8 @@ export default function Weekly() {
                         <p className="text-[11px] text-gray-400">
                           买 {d.buy} / 卖 {d.sell}
                         </p>
-                        {d.violations > 0 && (
-                          <p className="mt-1 text-[11px] text-red-500">违规 {d.violations}</p>
+                        {d.flagged > 0 && (
+                          <p className="mt-1 text-[11px] text-red-500">非合规 {d.flagged}</p>
                         )}
                       </div>
                     );
@@ -560,7 +560,7 @@ export default function Weekly() {
                   <div className="px-5 py-4">
                     <h3 className="font-medium text-gray-800">个股分布</h3>
                     <p className="mt-1 text-xs text-gray-400">
-                      按交易笔数排序；违规次数含 risky / violation
+                      按交易笔数排序；非合规 = risky / violation，与「违规」硬性判定分开
                     </p>
                   </div>
                   <table className="w-full text-sm">
@@ -568,7 +568,7 @@ export default function Weekly() {
                       <tr className="border-y border-gray-100 bg-gray-50 text-left text-gray-500">
                         <th className="px-5 py-3 font-normal">股票</th>
                         <th className="px-5 py-3 font-normal text-right">笔数</th>
-                        <th className="px-5 py-3 font-normal text-right">违规</th>
+                        <th className="px-5 py-3 font-normal text-right">非合规</th>
                         <th className="px-5 py-3 font-normal text-right">扣分</th>
                       </tr>
                     </thead>
@@ -582,10 +582,10 @@ export default function Weekly() {
                           <td className="px-5 py-3 text-right text-gray-600">{s.count}</td>
                           <td
                             className={`px-5 py-3 text-right ${
-                              s.violations > 0 ? "text-red-500" : "text-gray-600"
+                              s.flagged > 0 ? "text-red-500" : "text-gray-600"
                             }`}
                           >
-                            {s.violations}
+                            {s.flagged}
                           </td>
                           <td className="px-5 py-3 text-right text-gray-600">{s.penalty_sum}</td>
                         </tr>
