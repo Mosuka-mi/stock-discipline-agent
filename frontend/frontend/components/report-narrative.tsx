@@ -44,7 +44,7 @@ export default function ReportNarrative({
   emptyHint: string;
 }) {
   return (
-    <div className="mb-6 max-w-4xl rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
+    <div className="mb-6 w-full rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-100">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h3 className="text-base font-semibold text-gray-900">{title}</h3>
