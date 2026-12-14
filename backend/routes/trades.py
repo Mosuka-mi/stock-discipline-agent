@@ -166,6 +166,13 @@ def _narrative_trades(rows: list[dict]) -> list[dict]:
             "verdict": r.get("verdict"),
             "score": r.get("score"),
             "reason": r.get("reason"),
+            "price": r.get("price"),
+            "qty": r.get("qty"),
+            "position_pct_after": r.get("position_pct_after"),
+            "pnl_pct": r.get("pnl_pct"),
+            "hold_days": r.get("hold_days"),
+            "day_change": r.get("day_change"),
+            "ma20_dev": r.get("ma20_dev"),
             "ret_t5": r.get("ret_t5"),
             "max_dd_5": r.get("max_dd_5"),
             "hits": [

@@ -37,10 +37,10 @@ from trade_discipline.audit import GENESIS_HASH, record_hash  # noqa: E402
 
 TZ = ZoneInfo("Asia/Shanghai")
 MARK = "[演示]"
-START = date(2026, 9, 1)
+START = date(2026, 6, 22)       # 含两只票各 10 个新增周
 END = date(2026, 11, 14)          # 留出 20 个交易日算 T+20
-LOOKBACK = 300
-CODES = ("600519", "000001", "300750", "600036", "002594")
+LOOKBACK = 400                   # 保证 6 月的 MA250 也有前值
+CODES = ("600519", "000001", "300750", "600036", "002594", "688766", "300308")
 
 
 @dataclass
@@ -252,6 +252,92 @@ def build_events(bars_by_code: dict[str, list[dict]]) -> list[Event]:
                                 pair[1]["close"], 13.0,
                                 f"{MARK} 卖飞了又追回来"))
             break
+
+    # 9) 普冉股份 / 中际旭创各补 10 个完整周（2026-06-22 ~ 2026-08-30）。
+    #    价格全部来自真实日 K；每个周内走完一轮「建仓 → 卖出」，再按周线强弱
+    #    轮换追高、超仓、无计划、恐慌反手、计划交易五种场景。
+    week_starts = [date(2026, 6, 22) + timedelta(weeks=i) for i in range(10)]
+
+    def exit_reason(bought: Event, bar: dict) -> str:
+        pnl = (bar["close"] / bought.price - 1) * 100
+        hold = (bar["day"] - bought.day).days
+        if pnl <= -8 and hold > 5:
+            return "跌破止损线还拖了几天，今天才卖"
+        if pnl <= -8:
+            return "跌破支撑位，按计划止损"
+        if pnl >= 5:
+            return "达到目标价，按计划止盈"
+        if pnl >= 0:
+            return "周线收稳，按计划减仓"
+        return "走势不及预期，周末前先减仓"
+
+    for code in ("688766", "300308"):
+        for idx, ws in enumerate(week_starts):
+            wb = window(code, ws, ws + timedelta(days=6))
+            if len(wb) < 2:
+                continue
+            first_bar, last_bar = wb[0], wb[-1]
+            scenario = idx % 5
+
+            # 追当日大涨：只在前半周找，保证后面还有卖出日
+            chase = (
+                [b for b in wb[:-1] if (b["day_change"] or 0) >= 3]
+                if scenario == 1 else []
+            )
+            if chase:
+                bar = max(chase, key=lambda b: b["day_change"])
+                price = (
+                    round(bar["high"] - 0.01, 2)
+                    if bar["high"] > bar["low"] else bar["close"]
+                )
+                bought = buy(code, bar, time(10, 15), 18.0,
+                             "看到当天大涨，怕踏空追了一笔", price=price)
+                sell(code, last_bar, time(14, 30), bought,
+                     exit_reason(bought, last_bar))
+                continue
+
+            if scenario == 2:
+                bought = buy(code, first_bar, time(9, 50), 32.0,
+                             "计划内加仓，但没有先算仓位")
+                sell(code, last_bar, time(14, 30), bought,
+                     exit_reason(bought, last_bar))
+                continue
+
+            if scenario == 3:
+                bought = Event(code, first_bar["day"], time(10, 45), "buy",
+                               first_bar["close"], 12.0, MARK)
+                events.append(bought)
+                used.add((code, first_bar["day"]))
+                sell(code, last_bar, time(14, 30), bought,
+                     exit_reason(bought, last_bar))
+                continue
+
+            if scenario == 4:
+                bought = buy(code, first_bar, time(9, 55), 14.0,
+                             "回踩支撑位，按计划持有")
+                drop = next(
+                    (b for b in wb[1:]
+                     if (b["day"] - first_bar["day"]).days < 3
+                     and (b["day_change"] or 0) <= -4),
+                    None,
+                )
+                if drop is not None:
+                    sell(code, drop, time(14, 30), bought, "跌得受不了，先卖了")
+                    if last_bar["day"] > drop["day"]:
+                        rebought = buy(code, drop, time(14, 45), 12.0,
+                                       "卖飞了又追回来，怕错过反弹",
+                                       price=drop["close"])
+                        sell(code, last_bar, time(14, 50), rebought,
+                             "反手后走势一般，周末前减掉")
+                else:
+                    sell(code, last_bar, time(14, 30), bought,
+                         "走势不及预期，周末前先减仓")
+                continue
+
+            bought = buy(code, first_bar, time(10, 0), 16.0,
+                         "周线回踩 20 日线企稳，按计划建仓")
+            sell(code, last_bar, time(14, 30), bought,
+                 exit_reason(bought, last_bar))
 
     # 仓位按「累计买入 / 卖出清零」重算，避免同一只票的仓位忽高忽低
     ordered = sorted(events, key=lambda e: (e.day, e.at))

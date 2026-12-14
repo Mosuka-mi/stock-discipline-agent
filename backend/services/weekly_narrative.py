@@ -98,6 +98,10 @@ def build_messages(
         lines.append(
             f"- {t.get('ts')} {t.get('side')} {t.get('code')} {t.get('name') or ''}"
             f" score={t.get('score')} verdict={t.get('verdict')} hits={hits}"
+            f" price={t.get('price')} qty={t.get('qty')}"
+            f" pos_after={t.get('position_pct_after')}"
+            f" pnl={t.get('pnl_pct')} hold_days={t.get('hold_days')}"
+            f" day_change={t.get('day_change')} ma20_dev={t.get('ma20_dev')}"
             f" ret_t5={t.get('ret_t5')} max_dd_5={t.get('max_dd_5')}"
             f" reason={t.get('reason') or '无'}"
         )

@@ -55,6 +55,15 @@ def test_build_messages_is_deterministic_and_carries_evidence():
     assert "无" in body          # 没有上周数据时明说
 
 
+def test_build_messages_includes_price_and_position():
+    rows = [_row(price=12.34, qty=200, position_pct_after=28.0, pnl_pct=-2.1, hold_days=1)]
+    body = build_messages(_report(rows), rows)[1]["content"]
+
+    assert "price=12.34" in body
+    assert "pos_after=28.0" in body
+    assert "pnl=-2.1" in body
+
+
 def test_build_messages_marks_demo_and_prev_week():
     rows = [_row(reason="[演示] 追高买入")]
     prev = {"count": {"total": 2}, "compliance": {"rate_pct": 50.0}}

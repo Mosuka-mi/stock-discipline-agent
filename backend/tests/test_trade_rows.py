@@ -39,6 +39,8 @@ def test_to_weekly_row_keeps_frozen_score_and_outcome():
     assert row["verdict"] == "violation"
     assert row["score"] == 40
     assert row["hits"][0]["rule"] == "chase_top"
+    assert row["price"] == 10.56
+    assert row["position_pct_after"] == 30.0
     assert row["ret_t5"] == -3.1
     assert row["bench_ret_t5"] == -1.0
     assert row["window_complete"] is True
