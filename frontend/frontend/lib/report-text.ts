@@ -58,7 +58,9 @@ export function humanizeReportText(
     .replace(/\brisky\b/gi, "有风险")
     .replace(/\bviolation\b/gi, "硬性违规")
     .replace(/\bwarn\b/gi, "提示级")
-    .replace(/\bnote\b/gi, "提醒级");
+    .replace(/\bnote\b/gi, "提醒级")
+    .replace(/\bbad\b/gi, "不合规")
+    .replace(/\bgood\b/gi, "合规");
 
   for (const [rule, label] of Object.entries(labels)) {
     out = out.split(rule).join(label);
@@ -76,6 +78,11 @@ export function humanizeReportText(
   out = out.split("硬性违规(硬性违规)").join("硬性违规").split("硬性违规（硬性违规）").join("硬性违规");
   out = out.split("违规(硬性违规)").join("硬性违规").split("违规（硬性违规）").join("硬性违规");
   out = out.split("待补数据待补 T+5").join("待补 T+5");
+  out = out.split("已实现已实现盈亏").join("已实现盈亏");
+  out = out.split("已实现 已实现盈亏").join("已实现盈亏");
+  out = out.replace(/(提示级|提醒级)\s*级/g, "$1");
+  out = out.split("合规组合规").join("合规组");
+  out = out.split("违规组bad").join("不合规组");
   const suffixes = ["卖出", "买入", "买回", "止损", "超限", "过多", "缺失", "暴涨", "高点", "过大", "级"];
   for (const suffix of suffixes) {
     out = out.split(suffix + suffix).join(suffix);
@@ -98,4 +105,63 @@ export function humanizeReportText(
     out = out.split(stock.code).join(name);
   }
   return out;
+}
+
+// 纪律/收益这类长段：优先按 ①②③ 拆，其次按分号，最后按中文句号。
+// 每一条仍然是一句完整的话，不按逗号切碎。
+export function splitStatements(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+
+  const markers = trimmed
+    .split(/(?=[①②③④⑤⑥⑦⑧⑨⑩])/g)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (markers.length > 1) {
+    if (/[：:]$/.test(markers[0]) && markers[0].length < 24) {
+      markers[1] = markers[0] + markers[1];
+      markers.shift();
+    }
+    return markers;
+  }
+
+  const SEMI = "@@SEMI@@";
+  const protectedText = trimmed.replace(/（[^（）]*）/g, (part) =>
+    part.replace(/[；;]/g, SEMI),
+  );
+  const semicolons = protectedText
+    .split(/[；;]/g)
+    .map((s) => s.split(SEMI).join("；").replace(/^[，,、\s]+|[，,、\s]+$/g, ""))
+    .filter((s) => s.length >= 6);
+  if (semicolons.length > 1) return semicolons;
+
+  const periods = trimmed.split(/(?<=。)/g).map((s) => s.trim()).filter(Boolean);
+  return periods.length > 1 ? periods : [trimmed];
+}
+
+// 收益对照卡片：先按分号拆，过长的再按句号拆，避免一张卡塞太多句。
+export function splitOutcomeCards(text: string | null | undefined): string[] {
+  return splitStatements(text).flatMap((part) => {
+    if (part.length <= 160) return [part];
+    return part.split(/(?<=。)/g).map((s) => s.trim()).filter(Boolean);
+  });
+}
+
+// 月报「每周走势」：按「第 N 周」拆成一周一张卡。
+export function splitWeekTrend(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const parts = text
+    .split(/(?<=[。；])\s*(?=第\s*\d+\s*周)/g)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts : splitStatements(text);
+}
+
+
+export function verdictLabel(v?: string | null): string {
+  if (v === "ok") return "合规";
+  if (v === "risky") return "有风险";
+  if (v === "violation") return "硬性违规";
+  return v ?? "—";
 }

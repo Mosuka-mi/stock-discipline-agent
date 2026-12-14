@@ -6,6 +6,7 @@ export type NarrativeSection = {
   items?: string[];
   ordered?: boolean;
   tone?: "default" | "warn";
+  layout?: "list" | "cards";
 };
 
 export type NarrativeMeta = {
@@ -97,7 +98,18 @@ export default function ReportNarrative({
                 </p>
               )}
               {section.items && section.items.length > 0 && (
-                section.ordered ? (
+                section.layout === "cards" ? (
+                  <div className="grid gap-2 md:grid-cols-2">
+                    {section.items.map((item, i) => (
+                      <div
+                        key={i}
+                        className="rounded-xl bg-gray-50 px-4 py-3 text-sm leading-6 text-gray-700 ring-1 ring-gray-100"
+                      >
+                        {item}
+                      </div>
+                    ))}
+                  </div>
+                ) : section.ordered ? (
                   <ol className="list-decimal space-y-1.5 pl-5 text-[15px] leading-7 text-gray-700">
                     {section.items.map((item, i) => (
                       <li key={i}>{item}</li>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
 import ReportNarrative, { type NarrativeSection } from "@/components/report-narrative";
-import { humanizeReportText } from "@/lib/report-text";
+import { humanizeReportText, splitStatements, splitOutcomeCards, verdictLabel } from "@/lib/report-text";
 import { API } from "@/lib/api";
 
 type GroupStats = {
@@ -257,12 +257,24 @@ export default function Weekly() {
   const aiSections: NarrativeSection[] = ai?.narrative
     ? [
         { title: "本周概览", body: human(ai.narrative.overview) },
-        { title: "纪律执行", body: human(ai.narrative.discipline_review) },
+        {
+          title: "纪律执行",
+          items: splitStatements(human(ai.narrative.discipline_review)),
+          layout: "list",
+        },
         { title: "行为模式", items: ai.narrative.behavior_patterns.map(human) },
-        { title: "收益对照", body: human(ai.narrative.outcome_review) },
+        {
+          title: "收益对照",
+          items: splitOutcomeCards(human(ai.narrative.outcome_review)),
+          layout: "cards",
+        },
         { title: "最好的一笔", body: human(ai.narrative.best_trade) },
         { title: "最差的一笔", body: human(ai.narrative.worst_trade) },
-        { title: "环比上周", body: human(ai.narrative.week_over_week) },
+        {
+          title: "环比上周",
+          items: splitStatements(human(ai.narrative.week_over_week)),
+          layout: "list",
+        },
         { title: "下周纪律动作", items: ai.narrative.next_week_actions.map(human), ordered: true },
         { title: "数据缺口", items: ai.narrative.data_gaps.map(human), tone: "warn" },
       ]
@@ -533,7 +545,7 @@ export default function Weekly() {
                   <p className="text-sm text-gray-600">
                     {report.worst_trade.name}（{report.worst_trade.code}）· 5 日最大浮亏{" "}
                     <span className="font-medium text-red-500">{report.worst_trade.max_dd_5}%</span> ·{" "}
-                    {report.worst_trade.verdict}
+                    {verdictLabel(report.worst_trade.verdict)}
                   </p>
                 </div>
               )}

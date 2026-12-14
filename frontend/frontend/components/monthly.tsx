@@ -4,7 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
 import { API } from "@/lib/api";
 import ReportNarrative, { type NarrativeSection } from "@/components/report-narrative";
-import { humanizeReportText } from "@/lib/report-text";
+import {
+  humanizeReportText,
+  splitStatements,
+  splitOutcomeCards,
+  splitWeekTrend,
+  verdictLabel,
+} from "@/lib/report-text";
 
 type GroupStats = {
   n: number;
@@ -234,13 +240,29 @@ export default function Monthly() {
   const aiSections: NarrativeSection[] = ai?.narrative
     ? [
         { title: "本月概览", body: human(ai.narrative.overview) },
-        { title: "纪律执行", body: human(ai.narrative.discipline_review) },
+        {
+          title: "纪律执行",
+          items: splitStatements(human(ai.narrative.discipline_review)),
+          layout: "list",
+        },
         { title: "行为模式", items: ai.narrative.behavior_patterns.map(human) },
-        { title: "每周走势", body: human(ai.narrative.week_by_week) },
-        { title: "收益对照", body: human(ai.narrative.outcome_review) },
+        {
+          title: "每周走势",
+          items: splitWeekTrend(human(ai.narrative.week_by_week)),
+          layout: "cards",
+        },
+        {
+          title: "收益对照",
+          items: splitOutcomeCards(human(ai.narrative.outcome_review)),
+          layout: "cards",
+        },
         { title: "最好的一笔", body: human(ai.narrative.best_trade) },
         { title: "最差的一笔", body: human(ai.narrative.worst_trade) },
-        { title: "环比上月", body: human(ai.narrative.month_over_month) },
+        {
+          title: "环比上月",
+          items: splitStatements(human(ai.narrative.month_over_month)),
+          layout: "list",
+        },
         { title: "下月纪律动作", items: ai.narrative.next_month_actions.map(human), ordered: true },
         { title: "数据缺口", items: ai.narrative.data_gaps.map(human), tone: "warn" },
       ]
@@ -513,7 +535,7 @@ export default function Monthly() {
                       <span className="font-medium text-emerald-600">
                         {report.best_trade.ret_t5}%
                       </span>{" "}
-                      · {report.best_trade.verdict}
+                      · {verdictLabel(report.best_trade.verdict)}
                     </p>
                   </div>
                 )}
@@ -525,7 +547,7 @@ export default function Monthly() {
                       <span className="font-medium text-red-500">
                         {report.worst_trade.max_dd_5}%
                       </span>{" "}
-                      · {report.worst_trade.verdict}
+                      · {verdictLabel(report.worst_trade.verdict)}
                     </p>
                   </div>
                 )}
