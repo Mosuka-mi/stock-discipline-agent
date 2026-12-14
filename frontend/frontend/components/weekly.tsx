@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AUTH_HEADERS } from "@/lib/auth";
 import ReportNarrative, { type NarrativeSection } from "@/components/report-narrative";
+import { humanizeReportText } from "@/lib/report-text";
 import { API } from "@/lib/api";
 
 type GroupStats = {
@@ -21,7 +22,8 @@ type WeeklyReport = {
     rate_pct: number | null;
     insufficient_sample: boolean;
   };
-  top_rules: { rule: string; count: number; penalty_sum: number }[];
+  top_rules: { rule: string; label: string; count: number; penalty_sum: number }[];
+  rule_labels: Record<string, string>;
   outcome: {
     ok: GroupStats | null;
     bad: GroupStats | null;
@@ -249,17 +251,20 @@ export default function Weekly() {
 
   const c = report?.compliance;
   const o = report?.outcome;
+  const labels = report?.rule_labels ?? {};
+  const stocks = report?.by_stock ?? [];
+  const human = (text?: string | null) => humanizeReportText(text, labels, stocks);
   const aiSections: NarrativeSection[] = ai?.narrative
     ? [
-        { title: "本周概览", body: ai.narrative.overview },
-        { title: "纪律执行", body: ai.narrative.discipline_review },
-        { title: "行为模式", items: ai.narrative.behavior_patterns },
-        { title: "收益对照", body: ai.narrative.outcome_review },
-        { title: "最好的一笔", body: ai.narrative.best_trade },
-        { title: "最差的一笔", body: ai.narrative.worst_trade },
-        { title: "环比上周", body: ai.narrative.week_over_week },
-        { title: "下周纪律动作", items: ai.narrative.next_week_actions, ordered: true },
-        { title: "数据缺口", items: ai.narrative.data_gaps, tone: "warn" },
+        { title: "本周概览", body: human(ai.narrative.overview) },
+        { title: "纪律执行", body: human(ai.narrative.discipline_review) },
+        { title: "行为模式", items: ai.narrative.behavior_patterns.map(human) },
+        { title: "收益对照", body: human(ai.narrative.outcome_review) },
+        { title: "最好的一笔", body: human(ai.narrative.best_trade) },
+        { title: "最差的一笔", body: human(ai.narrative.worst_trade) },
+        { title: "环比上周", body: human(ai.narrative.week_over_week) },
+        { title: "下周纪律动作", items: ai.narrative.next_week_actions.map(human), ordered: true },
+        { title: "数据缺口", items: ai.narrative.data_gaps.map(human), tone: "warn" },
       ]
     : [];
 
@@ -331,9 +336,9 @@ export default function Weekly() {
               <ReportNarrative
                 title="AI 周报解读"
                 subtitle="数字由规则统计，文字由模型基于这些数字生成；不构成投资建议。"
-                headline={ai?.narrative?.headline}
+                headline={human(ai?.narrative?.headline)}
                 sections={aiSections}
-                disclaimer={ai?.narrative?.disclaimer}
+                disclaimer={human(ai?.narrative?.disclaimer)}
                 meta={ai?.meta}
                 cached={ai?.cached}
                 loading={aiLoading}
@@ -432,7 +437,7 @@ export default function Weekly() {
                   <div className="flex flex-wrap gap-2">
                     {report.top_rules.map((r) => (
                       <span key={r.rule} className="rounded-full bg-red-50 px-3 py-1 text-xs text-red-600">
-                        {r.rule} × {r.count}
+                        {r.label || labels[r.rule] || r.rule} × {r.count}
                         <span className="ml-1 text-red-400">扣 {r.penalty_sum}</span>
                       </span>
                     ))}

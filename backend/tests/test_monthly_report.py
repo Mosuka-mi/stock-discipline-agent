@@ -91,6 +91,8 @@ def test_top_rules_and_penalty_total():
     r = build_monthly(rows, AUG)
 
     assert [x["rule"] for x in r["top_rules"]] == ["chase_top", "panic_sell"]
+    assert r["top_rules"][0]["label"] == "追在日内高点"
+    assert r["rule_labels"]["panic_sell"] == "恐慌卖出"
     assert r["hits_total"] == 3
     assert r["penalty_total"] == 50
 

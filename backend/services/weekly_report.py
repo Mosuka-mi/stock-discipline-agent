@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date, datetime, timedelta
 
+from services.report_labels import RULE_LABELS, rule_label
+
 DEFAULT_MIN_SAMPLE = 5
 
 
@@ -112,6 +114,7 @@ def build_weekly(
             "by_stock": [],
             "hits_total": 0,
             "penalty_total": 0,
+            "rule_labels": RULE_LABELS,
         }
 
     ok_rows = [r for r in rows if r.get("verdict") == "ok"]
@@ -129,7 +132,8 @@ def build_weekly(
             counter[rule] += 1
             penalty_sum[rule] += int(h.get("penalty") or 0)
     top_rules = [
-        {"rule": rule, "count": n, "penalty_sum": penalty_sum[rule]}
+        {"rule": rule, "label": rule_label(rule),
+         "count": n, "penalty_sum": penalty_sum[rule]}
         for rule, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
     ]
 
@@ -185,4 +189,5 @@ def build_weekly(
         "by_stock": _by_stock(rows),
         "hits_total": sum(counter.values()),
         "penalty_total": sum(penalty_sum.values()),
+        "rule_labels": RULE_LABELS,
     }

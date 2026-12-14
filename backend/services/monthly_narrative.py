@@ -13,6 +13,7 @@ from typing import Any
 from services.narrative_common import (
     DISCLAIMER,
     check_texts,
+    display_report,
     extract_json,
     get_client,
 )
@@ -51,7 +52,8 @@ SYSTEM_PROMPT = """你是交易纪律月报助手。你的任务是把已经算�
    口径说明：verdict=ok 仍可能命中 warn 级规则，这不矛盾；compliance 按 verdict 统计，top_rules 是命中次数，flagged 是 risky+violation。
 5. 如果输入里包含 [演示] 标记的交易，必须在 data_gaps 里说明「行情真实、决策为模拟」。
 6. 缺失数据写进 data_gaps；没有上月数据就明说，不要编。
-7. 输出一个 JSON 对象，不要 markdown、不要额外文字。字段固定为：
+7. 提到规则时写中文名（用输入里的 label，如「单票仓位超限」），不要写内部英文 id；提到股票时写中文名，代码只放在括号里。
+8. 输出一个 JSON 对象，不要 markdown、不要额外文字。字段固定为：
 {
   "headline": "一句话结论（带本月最重要的数字）",
   "overview": "本月交易与合规概览：笔数、买卖、合规率、评分范围、待补数据",
@@ -75,7 +77,9 @@ def build_messages(
 ) -> list[dict]:
     lines = []
     for t in trades:
-        hits = "、".join(h.get("rule", "") for h in t.get("hits") or []) or "无"
+        hits = "、".join(
+            h.get("label") or h.get("rule", "") for h in t.get("hits") or []
+        ) or "无"
         lines.append(
             f"- {t.get('ts')} {t.get('side')} {t.get('code')} {t.get('name') or ''}"
             f" score={t.get('score')} verdict={t.get('verdict')} hits={hits}"
@@ -88,9 +92,9 @@ def build_messages(
         )
 
     blocks = [
-        "【确定性月报】\n" + json.dumps(report, ensure_ascii=False, indent=2),
+        "【确定性月报】\n" + json.dumps(display_report(report), ensure_ascii=False, indent=2),
         "【本月交易明细】\n" + ("\n".join(lines) if lines else "无"),
-        "【上月摘要】\n" + (json.dumps(prev_report, ensure_ascii=False, indent=2)
+        "【上月摘要】\n" + (json.dumps(display_report(prev_report), ensure_ascii=False, indent=2)
                           if prev_report else "无"),
         "【数据口径】\n"
         "行情与评分来自系统统计；交易决策为真实记录"
@@ -177,7 +181,7 @@ def fallback_narrative(
 
     if top:
         discipline = "命中规则：" + "；".join(
-            f"{r['rule']} × {r['count']}（扣 {r['penalty_sum']}）" for r in top
+            f"{r.get('label') or r['rule']} × {r['count']}（扣 {r['penalty_sum']}）" for r in top
         ) + f"。合计扣分 {report.get('penalty_total', 0)}。"
     else:
         discipline = "本月没有命中任何规则。"

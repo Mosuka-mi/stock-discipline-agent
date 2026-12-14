@@ -62,6 +62,14 @@ def test_build_messages_is_deterministic_and_carries_evidence():
     assert "pnl=-3.5" in body
 
 
+def test_build_messages_prefers_human_rule_label():
+    rows = [_row(hits=[{"rule": "chase_top", "label": "追在日内高点", "penalty": 15}])]
+    body = build_messages(_report(rows), rows)[1]["content"]
+
+    assert "追在日内高点" in body
+    assert "chase_top" not in body
+
+
 def test_build_messages_marks_demo_and_prev_month():
     rows = [_row(reason="[演示] 模拟追高")]
     prev = {"count": {"total": 7}, "compliance": {"rate_pct": 71.4}}

@@ -64,6 +64,8 @@ def test_top_rules_sorted_and_stable():
     assert [x["rule"] for x in r["top_rules"]] == ["chase_top", "no_reason", "over_position"]
     assert r["top_rules"][0]["count"] == 3
     assert r["top_rules"][0]["penalty_sum"] == 45
+    assert r["top_rules"][0]["label"] == "追在日内高点"
+    assert r["rule_labels"]["over_position"] == "单票仓位超限"
 
 
 def test_insufficient_sample_blocks_comparison():

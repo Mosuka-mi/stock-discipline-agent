@@ -22,6 +22,21 @@ ADVICE = re.compile(
 NUMBER = re.compile(r"(?<![\dA-Za-z])-?\d+(?:\.\d+)?")
 
 
+def display_report(report: dict) -> dict:
+    """喂模型前把内部规则 id 换成中文标签，避免模型复述 chase_top 这类变量名。"""
+    out = {k: v for k, v in report.items() if k != "rule_labels"}
+    if "top_rules" in out:
+        out["top_rules"] = [
+            {
+                "label": r.get("label") or r.get("rule"),
+                "count": r.get("count"),
+                "penalty_sum": r.get("penalty_sum"),
+            }
+            for r in out["top_rules"] or []
+        ]
+    return out
+
+
 def extract_json(text: str) -> dict:
     raw = (text or "").strip()
     if raw.startswith("```"):

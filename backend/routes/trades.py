@@ -28,6 +28,7 @@ from services.trade_rows import (
     intraday_pos, load_audit_rows, load_month_rows, load_prior_rows, load_rows,
     load_week_rows,
 )
+from services.report_labels import rule_label
 from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
 from services.weekly_narrative import build_messages, generate_weekly_narrative
@@ -188,6 +189,7 @@ def _narrative_trades(rows: list[dict]) -> list[dict]:
             "hits": [
                 {
                     "rule": h.get("rule"),
+                    "label": rule_label(h.get("rule") or ""),
                     "penalty": h.get("penalty"),
                     "actual": h.get("actual"),
                     "limit": h.get("limit"),
