@@ -16,6 +16,12 @@ type GroupStats = {
   n: number;
   mean_ret_t5: number | null;
   win_rate_pct: number | null;
+  n_ret_t20?: number;
+  mean_ret_t20?: number | null;
+  n_excess_t5?: number;
+  mean_excess_t5?: number | null;
+  win_rate_excess_t5_pct?: number | null;
+  mean_max_dd_5?: number | null;
 };
 
 type WeekStats = {
@@ -28,6 +34,13 @@ type WeekStats = {
   ok: number;
   flagged: number;
   rate_pct: number | null;
+  clean?: number;
+  clean_rate_pct?: number | null;
+  n_ret_t5?: number;
+  ret_t5_mean?: number | null;
+  n_ret_t20?: number;
+  ret_t20_mean?: number | null;
+  pending_t5?: number;
   score_mean: number | null;
   penalty_total: number;
 };
@@ -40,14 +53,38 @@ type MonthlyReport = {
     risky: number;
     violation: number;
     rate_pct: number | null;
+    clean?: number;
+    warn_only?: number;
+    violation_hits?: number;
+    clean_rate_pct?: number | null;
     insufficient_sample: boolean;
   };
+  pending_t20?: number;
+  not_computed?: number;
+  outcome_updated_at?: string | null;
+  sell_side?: {
+    n: number;
+    n_outcome: number;
+    mean_post_sell_ret_t5: number | null;
+    post_sell_up_pct: number | null;
+    post_sell_down_pct: number | null;
+    mean_pnl_pct: number | null;
+    mean_hold_days: number | null;
+  };
+  mixed_policy?: boolean;
+  policy_versions?: number[];
+  missing_rule_audit?: number;
+  unmeasured_total?: number;
+  data_gaps?: string[];
   top_rules: { rule: string; label: string; count: number; penalty_sum: number }[];
   rule_labels: Record<string, string>;
   outcome: {
     ok: GroupStats | null;
     bad: GroupStats | null;
+    clean?: GroupStats | null;
+    violated?: GroupStats | null;
     bench_mean_ret_t5: number | null;
+    bench_mean_excess_t5?: number | null;
     comparable: boolean;
   };
   pending: number;
@@ -234,6 +271,9 @@ export default function Monthly() {
 
   const c = report?.compliance;
   const o = report?.outcome;
+  const cleanGroup = o?.clean ?? o?.ok;
+  const violatedGroup = o?.violated ?? o?.bad;
+  const sell = report?.sell_side;
   const labels = report?.rule_labels ?? {};
   const stocks = report?.by_stock ?? [];
   const human = (text?: string | null) => humanizeReportText(text, labels, stocks);
@@ -348,10 +388,17 @@ export default function Monthly() {
                   { label: "卖出", value: report.count.sell },
                   { label: "平均分", value: report.score?.mean ?? "—" },
                   {
-                    label: "非合规",
+                    label: "非合规（判定）",
                     value: (c?.risky ?? 0) + (c?.violation ?? 0),
                   },
-                  { label: "合规率", value: c?.rate_pct === null ? "—" : `${c?.rate_pct}%` },
+                  {
+                    label: "零命中率",
+                    value:
+                      (c?.clean_rate_pct ?? c?.rate_pct) === null ||
+                      (c?.clean_rate_pct ?? c?.rate_pct) === undefined
+                        ? "—"
+                        : `${c?.clean_rate_pct ?? c?.rate_pct}%`,
+                  },
                   { label: "待补 T+5", value: report.pending },
                 ].map((card) => (
                   <div key={card.label} className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
@@ -379,6 +426,10 @@ export default function Monthly() {
                     </span>
                   )}
                 </div>
+                <p className="mt-3 text-xs text-gray-500">
+                  零命中 {c?.clean ?? "—"} 笔 · 仅提示级 {c?.warn_only ?? "—"} 笔 · 含硬性违规{" "}
+                  {c?.violation_hits ?? "—"} 笔（零命中率才是「完全无命中」，判定合规仍可能含 warn 级命中）
+                </p>
               </div>
 
               <div className="mb-6 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-gray-100">
@@ -393,7 +444,7 @@ export default function Monthly() {
                     <tr className="border-y border-gray-100 bg-gray-50 text-left text-gray-500">
                       <th className="px-5 py-3 font-normal">周</th>
                       <th className="px-5 py-3 font-normal text-right">笔数</th>
-                      <th className="px-5 py-3 font-normal text-right">合规率</th>
+                      <th className="px-5 py-3 font-normal text-right">零命中率</th>
                       <th className="px-5 py-3 font-normal text-right">非合规</th>
                       <th className="px-5 py-3 font-normal text-right">扣分</th>
                       <th className="px-5 py-3 font-normal text-right">均分</th>
@@ -415,7 +466,7 @@ export default function Monthly() {
                         </td>
                         <td className="px-5 py-3 text-right">{w.total}</td>
                         <td className="px-5 py-3 text-right">
-                          {w.rate_pct === null ? "—" : `${w.rate_pct}%`}
+                          {(w.clean_rate_pct ?? w.rate_pct) === null || (w.clean_rate_pct ?? w.rate_pct) === undefined ? "—" : `${w.clean_rate_pct ?? w.rate_pct}%`}
                         </td>
                         <td className="px-5 py-3 text-right">{w.flagged}</td>
                         <td className="px-5 py-3 text-right">{w.penalty_total}</td>
@@ -489,9 +540,9 @@ export default function Monthly() {
 
               <div className="mb-6 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-gray-100">
                 <div className="px-5 py-4">
-                  <h3 className="font-medium text-gray-800">合规 vs 不合规（仅买入笔，T+5）</h3>
+                  <h3 className="font-medium text-gray-800">零命中 vs 有命中（仅买入笔）</h3>
                   <p className="mt-1 text-xs text-gray-400">
-                    合规 = 判定为合规；不合规 = 有风险 / 硬性违规；基准为沪深300
+                    合规 = hits 为空（零命中）；不合规 = 任意命中（含 warn/note）；基准为沪深300
                   </p>
                 </div>
                 <table className="w-full text-sm">
@@ -500,19 +551,23 @@ export default function Monthly() {
                       <th className="px-5 py-3 font-normal">组</th>
                       <th className="px-5 py-3 font-normal text-right">笔数</th>
                       <th className="px-5 py-3 font-normal text-right">T+5 均值%</th>
+                      <th className="px-5 py-3 font-normal text-right">T+20 均值%</th>
+                      <th className="px-5 py-3 font-normal text-right">超额T+5%</th>
                       <th className="px-5 py-3 font-normal text-right">T+5 胜率%</th>
                     </tr>
                   </thead>
                   <tbody>
                     {([
-                      { label: "合规", group: o?.ok },
-                      { label: "不合规", group: o?.bad },
+                      { label: "合规（零命中）", group: cleanGroup },
+                      { label: "不合规（任意命中）", group: violatedGroup },
                     ] as { label: string; group: GroupStats | null | undefined }[]).map(
                       ({ label, group: g }) => (
                         <tr key={label} className="border-b border-gray-50 last:border-0">
                           <td className="px-5 py-4 font-medium text-gray-800">{label}</td>
                           <td className="px-5 py-4 text-right text-gray-600">{g ? g.n : 0}</td>
                           <td className="px-5 py-4 text-right text-gray-600">{fmt(g?.mean_ret_t5)}</td>
+                          <td className="px-5 py-4 text-right text-gray-600">{fmt(g?.mean_ret_t20)}</td>
+                          <td className="px-5 py-4 text-right text-gray-600">{fmt(g?.mean_excess_t5)}</td>
                           <td className="px-5 py-4 text-right text-gray-600">{fmt(g?.win_rate_pct, 1)}</td>
                         </tr>
                       ),
@@ -529,7 +584,7 @@ export default function Monthly() {
               <div className="grid gap-4 md:grid-cols-2">
                 {report.best_trade && (
                   <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
-                    <h3 className="mb-2 font-medium text-gray-800">本月后验最好的一笔</h3>
+                    <h3 className="mb-2 font-medium text-gray-800">本月后验最好的一笔（买入）</h3>
                     <p className="text-sm text-gray-600">
                       {report.best_trade.name}（{report.best_trade.code}）· T+5{" "}
                       <span className="font-medium text-emerald-600">
@@ -541,7 +596,7 @@ export default function Monthly() {
                 )}
                 {report.worst_trade && (
                   <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
-                    <h3 className="mb-2 font-medium text-gray-800">本月回撤最大的一笔</h3>
+                    <h3 className="mb-2 font-medium text-gray-800">本月回撤最大的一笔（买入）</h3>
                     <p className="text-sm text-gray-600">
                       {report.worst_trade.name}（{report.worst_trade.code}）· 5 日最大浮亏{" "}
                       <span className="font-medium text-red-500">
@@ -552,6 +607,15 @@ export default function Monthly() {
                   </div>
                 )}
               </div>
+              {sell && sell.n_outcome > 0 && (
+                <div className="mt-4 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-100">
+                  <h3 className="mb-2 font-medium text-gray-800">卖出侧（卖出后 T+5）</h3>
+                  <p className="text-sm text-gray-600">
+                    {sell.n_outcome} 笔，卖后 T+5 均值 {fmt(sell.mean_post_sell_ret_t5)}% ·
+                    卖飞 {fmt(sell.post_sell_up_pct, 1)}% / 避损 {fmt(sell.post_sell_down_pct, 1)}%
+                  </p>
+                </div>
+              )}
             </>
           )}
         </>

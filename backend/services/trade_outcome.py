@@ -115,23 +115,34 @@ def _df_to_bars(df) -> list[dict]:
     return bars
 
 
-def refresh_outcomes(user_id: int | None = None) -> dict:
-    """重算未满窗口的交易的后验收益。
+def refresh_outcomes(user_id: int | None = None, only_incomplete: bool = False) -> dict:
+    """重算后验收益（幂等，原地覆盖同一行）。
 
-    幂等：同一笔反复调用只会覆盖同一行。周报按需调用即可，不需要定时任务先跑。
-    返回 {"updated": n, "skipped": n, "reason": ...}
+    only_incomplete=True 时只处理「还没有 outcome 或 T+20 窗口未满」的交易：
+    报告接口默认用它做增量刷新，避免每次打开报告都把已完结的历史交易重算一遍。
+    返回 {"updated": n, "skipped": n, "skipped_complete": n, ...}
     """
+    from sqlalchemy import or_
     from models import TradeLog, TradeOutcome
     from database import session
     from tools.get_quote import _resolve_symbol, tf
 
     with session() as s:
-        q = s.query(TradeLog)
+        q = (
+            s.query(TradeLog, TradeOutcome)
+            .outerjoin(TradeOutcome, TradeOutcome.trade_log_id == TradeLog.id)
+        )
         if user_id is not None:
             q = q.filter(TradeLog.user_id == user_id)
-        trades = q.order_by(TradeLog.ts).all()
-        if not trades:
-            return {"updated": 0, "skipped": 0, "reason": "没有交易流水"}
+        if only_incomplete:
+            q = q.filter(or_(
+                TradeOutcome.id.is_(None),
+                TradeOutcome.window_complete.is_(False),
+            ))
+        pairs = q.order_by(TradeLog.ts).all()
+        if not pairs:
+            reason = "没有未完成的后验收益" if only_incomplete else "没有交易流水"
+            return {"updated": 0, "skipped": 0, "skipped_complete": 0, "reason": reason}
 
         # 同一只票只取一次行情
         bars_cache: dict[str, list[dict]] = {}
@@ -147,8 +158,11 @@ def refresh_outcomes(user_id: int | None = None) -> dict:
         bench_df = tf.klines.get(BENCH_SYMBOL, period="1d", count=OUTCOME_LOOKBACK, as_dataframe=True)
         bench_bars = _df_to_bars(bench_df) if bench_df is not None and not bench_df.empty else []
 
-        updated = skipped = 0
-        for t in trades:
+        updated = skipped = skipped_complete = 0
+        for t, existing in pairs:
+            if only_incomplete and existing is not None and existing.window_complete:
+                skipped_complete += 1
+                continue
             bars = _bars_for(t.code)
             if not bars:
                 skipped += 1
@@ -165,11 +179,7 @@ def refresh_outcomes(user_id: int | None = None) -> dict:
                 bench_bars=bench_bars,
             )
 
-            row = (
-                s.query(TradeOutcome)
-                .filter(TradeOutcome.trade_log_id == t.id)
-                .first()
-            )
+            row = existing
             if row is None:
                 row = TradeOutcome(trade_log_id=t.id, user_id=t.user_id)
                 s.add(row)
@@ -187,4 +197,9 @@ def refresh_outcomes(user_id: int | None = None) -> dict:
             updated += 1
 
         s.commit()
-        return {"updated": updated, "skipped": skipped, "bench_bars": len(bench_bars)}
+        return {
+            "updated": updated,
+            "skipped": skipped,
+            "skipped_complete": skipped_complete,
+            "bench_bars": len(bench_bars),
+        }

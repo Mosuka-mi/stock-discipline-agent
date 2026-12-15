@@ -48,10 +48,9 @@ SYSTEM_PROMPT = """你是交易纪律月报助手。你的任务是把已经算�
 1. 只能引用【确定性月报】【本月交易明细】【上月摘要】里出现的数字与事实；不得编造、不得用常识补全。
 2. 不预测涨跌、不给买卖指令、不推荐具体标的、不写目标价/止损价；可以给「纪律动作」（如推迟下单、先算仓位、写理由）。
 3. 严格区分事实与推断：推断必须写「可能」；样本不足时必须明说，不得下结论。
-4. 收益对照只统计买入笔；卖出笔的 T+5 是「卖出之后怎么走」，不要混在一起。
-   口径说明：verdict=ok 仍可能命中 warn 级规则，这不矛盾；compliance 按 verdict 统计，top_rules 是命中次数，flagged 是 risky+violation。
+4. 合规对照按「零命中」分组：outcome.clean/ok（hits 为空） vs outcome.violated/bad（任意命中），只统计买入笔；卖出笔的 T+5 含义是「卖出之后怎么走」（sell_side 单独描述，正值=卖飞、负值=避损），不要混进买入收益。verdict=ok 仍可能命中 warn/note 级规则（如 chase_top 扣 15 分 = 85 分 ok），compliance.clean_rate_pct 是零命中率，compliance.rate_pct 是 verdict=ok 占比；top_rules 带 level 且包含 warn/note，flagged 是 risky+violation，三者不要当成数据错误。best_trade/worst_trade 以 deterministic 报告字段为准（只在买入笔里选）。
 5. 如果输入里包含 [演示] 标记的交易，必须在 data_gaps 里说明「行情真实、决策为模拟」。
-6. 缺失数据写进 data_gaps；没有上月数据就明说，不要编。
+6. 缺失数据写进 data_gaps（优先引用 deterministic report.data_gaps）；没有上月数据就明说，不要编。以下字段存在时必须说明：policy_versions/mixed_policy（跨策略版本不可直接比较）、rule_coverage/missing_rule_audit/unmeasured_total（零命中不等于规则全部通过）、pending_t20/not_computed（后验窗口状态）。
 7. 提到规则时写中文名（用输入里的 label，如「单票仓位超限」），不要写内部英文 id；提到股票时写中文名，代码只放在括号里。
 8. 输出一个 JSON 对象，不要 markdown、不要额外文字。字段固定为：
 {
@@ -78,7 +77,8 @@ def build_messages(
     lines = []
     for t in trades:
         hits = "、".join(
-            h.get("label") or h.get("rule", "") for h in t.get("hits") or []
+            f"{h.get('label') or h.get('rule', '')}({h.get('level') or ''})".strip("()")
+            for h in t.get("hits") or []
         ) or "无"
         lines.append(
             f"- {t.get('ts')} {t.get('side')} {t.get('code')} {t.get('name') or ''}"
@@ -87,7 +87,10 @@ def build_messages(
             f" pos_after={t.get('position_pct_after')}"
             f" pnl={t.get('pnl_pct')} hold_days={t.get('hold_days')}"
             f" day_change={t.get('day_change')} ma20_dev={t.get('ma20_dev')}"
-            f" ret_t5={t.get('ret_t5')} max_dd_5={t.get('max_dd_5')}"
+            f" ret_t1={t.get('ret_t1')} ret_t3={t.get('ret_t3')}"
+            f" ret_t5={t.get('ret_t5')} ret_t20={t.get('ret_t20')}"
+            f" excess_t5={t.get('excess_t5')} max_dd_5={t.get('max_dd_5')}"
+            f" policy_v={t.get('policy_version')}"
             f" reason={t.get('reason') or '无'}"
         )
 
@@ -163,17 +166,22 @@ def fallback_narrative(
     outcome = report.get("outcome") or {}
     top = report.get("top_rules") or []
     total = count.get("total") or 0
-    rate = comp.get("rate_pct")
+    rate = comp.get("clean_rate_pct")
+    if rate is None:
+        rate = comp.get("rate_pct")
     label = report.get("month", {}).get("label", "本月")
 
     headline = f"{label}：{total} 笔交易"
     if rate is not None:
-        headline += f"，合规率 {rate}%"
+        headline += f"，零命中率 {rate}%"
     if comp.get("insufficient_sample"):
         headline += "（样本不足）"
 
     overview = (
         f"{label}共 {total} 笔（买入 {count.get('buy', 0)} / 卖出 {count.get('sell', 0)}）；"
+        + (f"零命中 {comp.get('clean', 0)} 笔、仅提示级 {comp.get('warn_only', 0)} 笔、"
+           f"含硬性违规 {comp.get('violation_hits', 0)} 笔；"
+           if comp.get("clean") is not None else "")
         + (f"评分均值 {score['mean']}（最低 {score['min']} / 最高 {score['max']}）；"
            if score.get("mean") is not None else "评分暂缺；")
         + f"待补 T+5 {report.get('pending', 0)} 笔。"
@@ -181,8 +189,11 @@ def fallback_narrative(
 
     if top:
         discipline = "命中规则：" + "；".join(
-            f"{r.get('label') or r['rule']} × {r['count']}（扣 {r['penalty_sum']}）" for r in top
-        ) + f"。合计扣分 {report.get('penalty_total', 0)}。"
+            f"{r.get('label') or r['rule']} × {r['count']}（原始扣 {r['penalty_sum']}）" for r in top
+        ) + f"。原始扣分合计 {report.get('penalty_total', 0)}"
+        if report.get("applied_penalty_total") is not None:
+            discipline += f"，按类别封顶后实际扣分 {report.get('applied_penalty_total', 0)}"
+        discipline += "。"
     else:
         discipline = "本月没有命中任何规则。"
 
@@ -217,8 +228,8 @@ def fallback_narrative(
     if outcome.get("comparable"):
         ok, bad = outcome.get("ok") or {}, outcome.get("bad") or {}
         outcome_text = (
-            f"合规组 {ok.get('n')} 笔，T+5 均值 {ok.get('mean_ret_t5')}%，胜率 {ok.get('win_rate_pct')}%；"
-            f"不合规组 {bad.get('n')} 笔，T+5 均值 {bad.get('mean_ret_t5')}%，胜率 {bad.get('win_rate_pct')}%；"
+            f"合规组（零命中）{ok.get('n')} 笔，T+5 均值 {ok.get('mean_ret_t5')}%，胜率 {ok.get('win_rate_pct')}%；"
+            f"不合规组（任意命中）{bad.get('n')} 笔，T+5 均值 {bad.get('mean_ret_t5')}%，胜率 {bad.get('win_rate_pct')}%；"
             f"基准 T+5 {outcome.get('bench_mean_ret_t5')}%。"
         )
     else:
@@ -227,6 +238,12 @@ def fallback_narrative(
             "样本不足，只给明细："
             f"合规组 {ok.get('n', 0)} 笔、不合规组 {bad.get('n', 0)} 笔；"
             "两组各需达到最少样本才给对照结论。"
+        )
+    sell_side = report.get("sell_side") or {}
+    if sell_side.get("n_outcome"):
+        outcome_text += (
+            f"卖出笔 {sell_side.get('n_outcome')} 笔，卖出后 T+5 均值 "
+            f"{sell_side.get('mean_post_sell_ret_t5')}%（正值=卖飞，负值=避损）。"
         )
 
     best = report.get("best_trade")
@@ -242,11 +259,14 @@ def fallback_narrative(
 
     if prev_report:
         prev_count = (prev_report.get("count") or {}).get("total") or 0
-        prev_rate = (prev_report.get("compliance") or {}).get("rate_pct")
+        prev_comp = prev_report.get("compliance") or {}
+        prev_rate = prev_comp.get("clean_rate_pct")
+        if prev_rate is None:
+            prev_rate = prev_comp.get("rate_pct")
         prev_score = (prev_report.get("score") or {}).get("mean")
         mom = (
-            f"上月 {prev_count} 笔、合规率 {prev_rate}%、评分均值 {prev_score}；"
-            f"本月 {total} 笔、合规率 {rate}%、评分均值 {score.get('mean')}。"
+            f"上月 {prev_count} 笔、零命中率 {prev_rate}%、评分均值 {prev_score}；"
+            f"本月 {total} 笔、零命中率 {rate}%、评分均值 {score.get('mean')}。"
         )
     else:
         mom = "缺少上月数据，无法做环比。"
@@ -272,14 +292,12 @@ def fallback_narrative(
     if not actions:
         actions.append("保持当前纪律，继续完整记录每笔交易。")
 
-    gaps: list[str] = []
-    if report.get("pending"):
-        gaps.append(f"{report['pending']} 笔交易的 T+5 尚未满窗口。")
-    if comp.get("insufficient_sample"):
-        gaps.append("本月样本不足，合规率与收益对照仅作参考。")
+    gaps: list[str] = list(report.get("data_gaps") or [])
     if not prev_report:
         gaps.append("缺少上月数据，无法做环比。")
-    if any(str(t.get("reason") or "").startswith("[演示]") for t in trades):
+    if any(str(t.get("reason") or "").startswith("[演示]") for t in trades) and not any(
+        "模拟交易" in g for g in gaps
+    ):
         gaps.append("本月包含 [演示] 模拟交易：行情真实、决策为模拟。")
     if empty_weeks:
         gaps.append(f"{empty_weeks} 个自然周没有交易，无法区分空仓与漏记。")

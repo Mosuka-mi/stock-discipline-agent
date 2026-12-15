@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import func, or_
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -32,7 +32,7 @@ from services.report_labels import rule_label
 from services.weekly_report import build_weekly
 from services.weekly_reflection import build_weekly_reflection
 from services.weekly_narrative import build_messages, generate_weekly_narrative
-from services.monthly_report import build_monthly
+from services.monthly_report import build_monthly, month_bounds
 from services.monthly_narrative import (
     build_messages as build_monthly_messages,
     generate_monthly_narrative,
@@ -50,6 +50,37 @@ from services.user_policy import (
 router = APIRouter()
 
 TS_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def _auto_refresh_outcomes(user_id: int, start: date, end: date) -> None:
+    """报告前增量补齐后验收益（只算缺失或窗口未满的交易）。
+
+    行情源失败只打日志，不阻断报告；已完结（window_complete=True）的历史行不会被重算。
+    """
+    try:
+        low = datetime.combine(start, time.min)
+        high = datetime.combine(end, time.max)
+        with session() as s:
+            pending = (
+                s.query(TradeLog.id)
+                .outerjoin(TradeOutcome, TradeOutcome.trade_log_id == TradeLog.id)
+                .filter(
+                    TradeLog.user_id == user_id,
+                    TradeLog.ts >= low,
+                    TradeLog.ts <= high,
+                    or_(
+                        TradeOutcome.id.is_(None),
+                        TradeOutcome.window_complete.is_(False),
+                    ),
+                )
+                .first()
+            )
+        if pending is not None:
+            from services.trade_outcome import refresh_outcomes
+
+            refresh_outcomes(user_id, only_incomplete=True)
+    except Exception as exc:
+        print(f"[trades] 自动刷新后验收益失败（忽略）: {type(exc).__name__}: {exc}")
 
 
 def _ts(value: str) -> datetime:
@@ -186,10 +217,16 @@ def _narrative_trades(rows: list[dict]) -> list[dict]:
             "ma20_dev": r.get("ma20_dev"),
             "ret_t5": r.get("ret_t5"),
             "max_dd_5": r.get("max_dd_5"),
+            "ret_t1": r.get("ret_t1"),
+            "ret_t3": r.get("ret_t3"),
+            "ret_t20": r.get("ret_t20"),
+            "excess_t5": r.get("excess_t5"),
+            "policy_version": r.get("policy_version"),
             "hits": [
                 {
                     "rule": h.get("rule"),
                     "label": rule_label(h.get("rule") or ""),
+                    "level": h.get("level"),
                     "penalty": h.get("penalty"),
                     "actual": h.get("actual"),
                     "limit": h.get("limit"),
@@ -214,6 +251,11 @@ def _prev_week_summary(user_id: int, week_start: date, min_sample: int) -> dict 
         "score": prev["score"],
         "pending": prev["pending"],
         "penalty_total": prev["penalty_total"],
+        "best_trade": prev.get("best_trade"),
+        "worst_trade": prev.get("worst_trade"),
+        "mixed_policy": prev.get("mixed_policy"),
+        "policy_versions": prev.get("policy_versions"),
+        "clean_rate_pct": prev["compliance"].get("clean_rate_pct"),
     }
 
 
@@ -250,8 +292,11 @@ def _stored_payload(
 def weekly_report(
     week_start: date,
     min_sample: int = 5,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
+    if refresh:
+        _auto_refresh_outcomes(user.id, week_start, week_start + timedelta(days=6))
     rows = load_week_rows(user.id, week_start)
     return build_weekly(rows, week_start, min_sample=min_sample)
 
@@ -260,9 +305,12 @@ def weekly_report(
 def weekly_ai_report(
     week_start: date,
     min_sample: int = 5,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
     """读已生成的 AI 周报；统计仍然现算，prompt 变了会给 stale=True。"""
+    if refresh:
+        _auto_refresh_outcomes(user.id, week_start, week_start + timedelta(days=6))
     report, _, _, _, digest = _narrative_input(user.id, week_start, min_sample)
     with session() as s:
         stored = (
@@ -280,6 +328,7 @@ async def generate_weekly_ai_report(
     week_start: date,
     min_sample: int = 5,
     force: bool = False,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
     """生成/重新生成 AI 周报。输入没变直接复用；force=True 强制重跑。
@@ -287,6 +336,8 @@ async def generate_weekly_ai_report(
     模型输出只存 weekly_reports，不回写任何交易数据；校验失败自动降级为
     确定性文案并标 fallback=True，接口不会因为模型故障而不可用。
     """
+    if refresh:
+        _auto_refresh_outcomes(user.id, week_start, week_start + timedelta(days=6))
     report, trades, prev_report, _, digest = _narrative_input(
         user.id, week_start, min_sample
     )
@@ -361,6 +412,11 @@ def _prev_month_summary(user_id: int, month_start: date, min_sample: int) -> dic
         "score": prev["score"],
         "pending": prev["pending"],
         "penalty_total": prev["penalty_total"],
+        "best_trade": prev.get("best_trade"),
+        "worst_trade": prev.get("worst_trade"),
+        "mixed_policy": prev.get("mixed_policy"),
+        "policy_versions": prev.get("policy_versions"),
+        "clean_rate_pct": prev["compliance"].get("clean_rate_pct"),
     }
 
 
@@ -383,8 +439,12 @@ def _monthly_input(
 def monthly_report(
     month_start: date,
     min_sample: int = 5,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
+    start, end = month_bounds(month_start)
+    if refresh:
+        _auto_refresh_outcomes(user.id, start, end)
     return build_monthly(
         load_month_rows(user.id, month_start), month_start, min_sample=min_sample
     )
@@ -394,10 +454,14 @@ def monthly_report(
 def monthly_ai_report(
     month_start: date,
     min_sample: int = 5,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
     """读已生成的 AI 月报；统计现算，prompt 变了给 stale=True。"""
     month_start = month_start.replace(day=1)
+    if refresh:
+        start, end = month_bounds(month_start)
+        _auto_refresh_outcomes(user.id, start, end)
     report, _, _, _, digest = _monthly_input(user.id, month_start, min_sample)
     with session() as s:
         stored = (
@@ -415,10 +479,14 @@ async def generate_monthly_ai_report(
     month_start: date,
     min_sample: int = 5,
     force: bool = False,
+    refresh: bool = True,
     user: UserRef = Depends(get_current_user),
 ):
     """生成/重新生成 AI 月报；输入没变复用，force=True 强制重跑。"""
     month_start = month_start.replace(day=1)
+    if refresh:
+        start, end = month_bounds(month_start)
+        _auto_refresh_outcomes(user.id, start, end)
     report, trades, prev_report, _, digest = _monthly_input(
         user.id, month_start, min_sample
     )

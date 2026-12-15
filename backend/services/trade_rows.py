@@ -41,9 +41,15 @@ def to_weekly_row(trade: dict, outcome: dict | None = None) -> dict:
     """TradeLog.to_dict() + TradeOutcome.to_dict() → build_weekly 的入参。
 
     缺后验数据时相关字段为 None，周报会把它计入 pending，而不是当作 0 收益。
+    同时带上规则留痕、策略版本与后验元数据：报告层要算覆盖度、跨版本不可比
+    和「未计算 vs 未满窗口」的区分。
     """
     outcome = outcome or {}
+    computed_at = outcome.get("computed_at")
+    if computed_at is not None and not isinstance(computed_at, str):
+        computed_at = str(computed_at)
     return {
+        "id": trade.get("id"),
         "ts": trade.get("ts"),
         "code": trade.get("code"),
         "name": trade.get("name"),
@@ -67,6 +73,18 @@ def to_weekly_row(trade: dict, outcome: dict | None = None) -> dict:
         "bench_ret_t5": _f(outcome.get("bench_ret_t5")),
         "excess_t5": _f(outcome.get("excess_t5")),
         "window_complete": outcome.get("window_complete"),
+        "bars_after": outcome.get("bars_after"),
+        "last_bar_date": outcome.get("last_bar_date"),
+        "outcome_computed": bool(outcome),
+        "outcome_computed_at": computed_at,
+        # 报告口径字段：命中级别需要 hits 自带 level；旧数据缺 level 时
+        # report_labels.hit_level 会按规则表兜底。
+        "rule_audit": trade.get("rule_audit") or [],
+        "policy_version": trade.get("policy_version"),
+        "policy_hash": trade.get("policy_hash"),
+        "ruleset_version": trade.get("ruleset_version"),
+        "thresholds": trade.get("thresholds"),
+        "category_penalty": trade.get("category_penalty"),
     }
 
 

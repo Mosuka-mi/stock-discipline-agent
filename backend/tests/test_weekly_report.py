@@ -16,8 +16,9 @@ def _t(
     bench: float | None = None,
     dd: float | None = None,
     code: str = "600519",
+    **kwargs,
 ):
-    return {
+    row = {
         "ts": f"{day}T10:15:00+08:00",
         "code": code,
         "name": "测试票",
@@ -28,6 +29,8 @@ def _t(
         "bench_ret_t5": bench,
         "max_dd_5": dd,
     }
+    row.update(kwargs)
+    return row
 
 
 def test_empty_week():
@@ -69,7 +72,7 @@ def test_top_rules_sorted_and_stable():
 
 
 def test_insufficient_sample_blocks_comparison():
-    rows = [_t(ret_t5=1.0) for _ in range(4)] + [_t(verdict="risky", ret_t5=-2.0)]
+    rows = [_t(ret_t5=1.0) for _ in range(4)] + [_t(verdict="risky", hits=[{"rule": "over_position", "penalty": 25, "level": "violation"}], ret_t5=-2.0)]
     r = build_weekly(rows, WEEK)
 
     assert r["outcome"]["comparable"] is False       # 违规组只有 1 笔
@@ -78,7 +81,7 @@ def test_insufficient_sample_blocks_comparison():
 
 def test_comparison_when_both_groups_enough():
     rows = [_t(ret_t5=float(i)) for i in range(1, 6)]                  # 1..5 → 均值 3
-    rows += [_t(verdict="risky", ret_t5=float(-i)) for i in range(1, 6)]  # -1..-5 → 均值 -3
+    rows += [_t(verdict="risky", hits=[{"rule": "over_position", "penalty": 25, "level": "violation"}], ret_t5=float(-i)) for i in range(1, 6)]  # -1..-5 → 均值 -3
     r = build_weekly(rows, WEEK)
 
     assert r["outcome"]["comparable"] is True
@@ -202,3 +205,87 @@ def test_by_stock_sorted_by_count_then_code():
     assert top["penalty_sum"] == 40
     assert r["hits_total"] == 3
     assert r["penalty_total"] == 45
+
+
+# ---------------------------------------------------------------------------
+# 口径回归：零命中分组、级别、卖出语义、实际扣分、策略版本、规则覆盖
+# ---------------------------------------------------------------------------
+
+def test_warn_hit_is_not_clean_even_if_verdict_ok():
+    rows = [
+        _t(verdict="ok", hits=[{"rule": "chase_top", "penalty": 15, "level": "warn"}], ret_t5=1.0),
+        _t(verdict="ok", ret_t5=2.0),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert r["compliance"]["ok"] == 2                 # verdict 仍按 ok 统计
+    assert r["compliance"]["clean"] == 1
+    assert r["compliance"]["warn_only"] == 1
+    assert r["compliance"]["clean_rate_pct"] == 50.0
+    assert r["compliance"]["rate_pct"] == 100.0
+    # outcome 按零命中分组：warn 命中那笔进违规组
+    assert r["outcome"]["ok"]["n"] == 1
+    assert r["outcome"]["bad"]["n"] == 1
+
+
+def test_sell_rows_never_become_best_or_worst_buy():
+    rows = [
+        _t(code="600519", ret_t5=2.0, dd=-1.0),
+        _t(side="sell", ret_t5=9.9, dd=-30.0),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert r["best_trade"]["code"] == "600519"
+    assert r["worst_trade"]["code"] == "600519"
+    assert r["sell_side"]["n"] == 1
+    assert r["sell_side"]["post_sell_up_count"] == 1
+    assert r["sell_side"]["mean_post_sell_ret_t5"] == 9.9
+
+
+def test_applied_penalty_uses_category_budget():
+    rows = [
+        _t(hits=[
+            {"rule": "chase_day_surge", "penalty": 10, "level": "violation"},
+            {"rule": "far_above_ma20", "penalty": 10, "level": "violation"},
+            {"rule": "chase_top", "penalty": 15, "level": "warn"},
+        ]),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert r["penalty_total"] == 35                   # 原始扣分
+    assert r["applied_penalty_total"] == 30           # chase 类别封顶 30
+
+
+def test_mixed_policy_versions_flagged():
+    rows = [
+        _t(day="2026-12-01", policy_version=0),
+        _t(day="2026-12-02", policy_version=1),
+    ]
+    r = build_weekly(rows, WEEK)
+
+    assert r["policy_versions"] == [0, 1]
+    assert r["mixed_policy"] is True
+    assert any("策略版本" in g for g in r["data_gaps"])
+
+
+def test_rule_coverage_separates_unmeasured_from_pass():
+    audit = [
+        {"rule": "over_position", "outcome": "pass"},
+        {"rule": "chase_day_surge", "outcome": "pass", "actual": 1.0, "limit": 5.0},
+        {"rule": "chase_top", "outcome": "hit", "level": "warn", "actual": 0.95, "limit": 0.9},
+    ]
+    rows = [_t(rule_audit=audit)]
+    r = build_weekly(rows, WEEK)
+
+    cov = {x["rule"]: x for x in r["rule_coverage"]}
+    assert cov["over_position"]["unmeasured"] == 1
+    assert cov["chase_day_surge"]["readings"] == 1
+    assert cov["chase_top"]["hits"] == 1
+    assert r["unmeasured_total"] == 1
+
+
+def test_missing_rule_audit_is_reported_as_data_gap():
+    r = build_weekly([_t()], WEEK)
+
+    assert r["missing_rule_audit"] == 1
+    assert any("rule_audit" in g for g in r["data_gaps"])

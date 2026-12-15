@@ -17,8 +17,9 @@ def _t(
     dd: float | None = None,
     code: str = "688766",
     score: int = 90,
+    **kwargs,
 ):
-    return {
+    row = {
         "ts": f"{day}T10:15:00",
         "code": code,
         "name": "测试票",
@@ -30,6 +31,8 @@ def _t(
         "bench_ret_t5": bench,
         "max_dd_5": dd,
     }
+    row.update(kwargs)
+    return row
 
 
 def test_month_bounds_and_leap_year():
@@ -99,7 +102,7 @@ def test_top_rules_and_penalty_total():
 
 def test_outcome_only_buys_and_requires_min_sample():
     rows = [_t(ret_t5=1.0) for _ in range(4)]
-    rows += [_t(verdict="risky", ret_t5=-2.0)]
+    rows += [_t(verdict="risky", hits=[{"rule": "over_position", "penalty": 25, "level": "violation"}], ret_t5=-2.0)]
     rows += [_t(side="sell", ret_t5=50.0) for _ in range(5)]
     r = build_monthly(rows, AUG, min_sample=3)
 
@@ -111,7 +114,7 @@ def test_outcome_only_buys_and_requires_min_sample():
 
 def test_outcome_comparable_when_both_groups_enough():
     rows = [_t(ret_t5=float(i)) for i in range(1, 4)]
-    rows += [_t(verdict="risky", ret_t5=-float(i)) for i in range(1, 4)]
+    rows += [_t(verdict="risky", hits=[{"rule": "over_position", "penalty": 25, "level": "violation"}], ret_t5=-float(i)) for i in range(1, 4)]
     r = build_monthly(rows, AUG, min_sample=3)
 
     assert r["outcome"]["comparable"] is True
@@ -151,3 +154,22 @@ def test_by_stock_and_by_day_flags():
     assert days["2026-08-03"]["total"] == 2
     assert days["2026-08-03"]["flagged"] == 2
     assert days["2026-08-04"]["flagged"] == 0
+
+
+def test_monthly_zero_hit_grouping_and_sell_side():
+    rows = [
+        _t(day="2026-08-03", verdict="ok", hits=[{"rule": "chase_top", "penalty": 15, "level": "warn"}],
+           ret_t5=1.0, dd=-1.0),
+        _t(day="2026-08-04", verdict="ok", ret_t5=2.0, dd=-2.0),
+        _t(day="2026-08-05", side="sell", hits=[{"rule": "panic_sell", "penalty": 20, "level": "violation"}], ret_t5=8.0, dd=-20.0),
+    ]
+    r = build_monthly(rows, AUG, min_sample=1)
+
+    assert r["compliance"]["clean"] == 1
+    assert r["compliance"]["warn_only"] == 1
+    assert r["outcome"]["ok"]["n"] == 1
+    assert r["outcome"]["bad"]["n"] == 1
+    assert r["best_trade"]["code"] == "688766"
+    assert r["worst_trade"]["max_dd_5"] == -2.0      # 卖出笔 -20 不参与买入回撤
+    assert r["sell_side"]["n_outcome"] == 1
+    assert r["sell_side"]["post_sell_up_pct"] == 100.0

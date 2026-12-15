@@ -281,13 +281,14 @@ def _print(demo: dict) -> None:
     print(f"周期 {week['week']['start']} ~ {week['week']['end']}（第 {week['week']['iso_week']} 周）")
     print(f"交易 {week['count']['total']} 笔（买 {week['count']['buy']} / 卖 {week['count']['sell']}）")
     comp = week["compliance"]
-    print(f"合规：ok {comp['ok']} / risky {comp['risky']} / violation {comp['violation']}，"
-          f"合规率 {comp['rate_pct']}%")
+    print(f"零命中 {comp.get('clean')} / 仅提示级 {comp.get('warn_only')} / "
+          f"含硬性违规 {comp.get('violation_hits')}（零命中率 {comp.get('clean_rate_pct')}%）；"
+          f"判定 ok {comp['ok']} / risky {comp['risky']} / violation {comp['violation']}")
     print("高频违规：" + ("、".join(f"{r['rule']}×{r['count']}" for r in week["top_rules"]) or "无"))
     outcome = week["outcome"]
     if outcome["comparable"]:
-        print(f"T+5 对照：合规组 {outcome['ok']['mean_ret_t5']}% "
-              f"(n={outcome['ok']['n']}) vs 违规组 {outcome['bad']['mean_ret_t5']}% "
+        print(f"T+5 对照：合规组(零命中) {outcome['ok']['mean_ret_t5']}% "
+              f"(n={outcome['ok']['n']}) vs 违规组(任意命中) {outcome['bad']['mean_ret_t5']}% "
               f"(n={outcome['bad']['n']})；基准均值 {outcome['bench_mean_ret_t5']}%")
     else:
         print("T+5 对照：样本不足，只给明细")

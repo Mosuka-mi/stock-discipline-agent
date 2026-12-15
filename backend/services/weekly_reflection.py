@@ -36,21 +36,28 @@ def build_weekly_reflection(report: dict, min_sample: int = 5) -> str:
         return ""
 
     comp = report.get("compliance") or {}
-    ok = int(comp.get("ok") or 0)
-    risky = int(comp.get("risky") or 0)
-    violation = int(comp.get("violation") or 0)
+    clean = comp.get("clean")
+    if clean is None:
+        clean = comp.get("ok") or 0
+    warn_only = int(comp.get("warn_only") or 0)
+    violation_hits = comp.get("violation_hits")
+    if violation_hits is None:
+        violation_hits = comp.get("violation") or 0
+    rate = comp.get("clean_rate_pct")
+    if rate is None:
+        rate = comp.get("rate_pct")
 
     if comp.get("insufficient_sample"):
         parts = [
             f"{label} 共 {total} 笔（买 {count.get('buy', 0)} / 卖 {count.get('sell', 0)}）",
-            f"合规 {ok} 笔、风险 {risky} 笔、违规 {violation} 笔；"
+            f"零命中 {clean} 笔、仅提示级 {warn_only} 笔、含硬性违规 {violation_hits} 笔；"
             f"样本不足 {min_sample} 笔，不评估合规率",
         ]
     else:
         parts = [
             f"{label} 共 {total} 笔（买 {count.get('buy', 0)} / 卖 {count.get('sell', 0)}）",
-            f"合规 {ok} 笔、风险 {risky} 笔、违规 {violation} 笔"
-            f"（合规率 {comp.get('rate_pct')}%）",
+            f"零命中 {clean} 笔、仅提示级 {warn_only} 笔、含硬性违规 {violation_hits} 笔"
+            f"（零命中合规率 {rate}%）",
         ]
 
     top_rules = report.get("top_rules") or []

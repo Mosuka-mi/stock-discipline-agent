@@ -515,6 +515,8 @@ class TradeLog(base):
             "ruleset_version": self.ruleset_version,
             "thresholds": self.thresholds,
             "rule_audit": self.rule_audit,
+            "policy_version": self.policy_version,
+            "policy_hash": self.policy_hash,
             "pnl_pct": float(self.pnl_pct) if self.pnl_pct is not None else None,
             "hold_days": self.hold_days,
             "created_at": self.created_at,
