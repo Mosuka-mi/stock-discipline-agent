@@ -38,3 +38,18 @@ def test_last_user_messages_filters_roles_and_limit():
     assert last_user_messages(view, 2) == ["一", "二"]
     assert last_user_messages(view, 1) == ["二"]
     assert last_user_messages(view, 0) == []
+
+def test_build_memory_query_includes_summary_when_present():
+    from services.memory_query import build_memory_query
+
+    text = build_memory_query("那它呢", ["我偏好低波动"], summary="用户长期只买蓝筹股")
+    assert "用户长期只买蓝筹股" in text
+    assert "我偏好低波动" in text
+    assert text.endswith("那它呢")
+
+
+def test_build_memory_query_summary_kept_even_without_recent_messages():
+    from services.memory_query import build_memory_query
+
+    text = build_memory_query("继续", [], summary="之前讨论过贵州茅台的成本")
+    assert "贵州茅台" in text and text.endswith("继续")

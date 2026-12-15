@@ -72,8 +72,9 @@ def get_quote(code: str, date: str | None = None) -> dict:
         if target > date_cls.today():
             return {"error": f"{target.isoformat()} 是未来日期，暂无行情数据"}
 
-    # 指定日期要多取一段，才能覆盖「昨天/前天/上周五」并判断当天是否休市
-    count = 250 if target is not None else 1
+    # 指定日期要多取一段，才能覆盖「昨天/前天/上周五」并判断当天是否休市；
+    # 最新行情多取 1 根用于计算涨跌幅/昨收。
+    count = 250 if target is not None else 2
     df = tf.klines.get(symbol, period="1d", count=count, as_dataframe=True)
     if df is None or df.empty:
         return {"error": f"未查询到代码 {code} 的行情"}
@@ -93,14 +94,16 @@ def get_quote(code: str, date: str | None = None) -> dict:
         exact = [i for i, d in enumerate(dates) if d == target_iso]
         prior = [i for i, d in enumerate(dates) if d < target_iso]
         if exact:
-            row = df.iloc[exact[-1]].to_dict()
+            chosen = exact[-1]
+            row = df.iloc[chosen].to_dict()
             row["trade_date"] = target_iso
             row["requested_date"] = target_iso
             row["is_requested_date"] = True
             row["date_note"] = f"已返回 {target_iso} 的日K"
         elif prior:
-            row = df.iloc[prior[-1]].to_dict()
-            actual = dates[prior[-1]]
+            chosen = prior[-1]
+            row = df.iloc[chosen].to_dict()
+            actual = dates[chosen]
             row["trade_date"] = actual
             row["requested_date"] = target_iso
             row["is_requested_date"] = False
@@ -110,7 +113,18 @@ def get_quote(code: str, date: str | None = None) -> dict:
                 "error": f"未查询到 {target_iso} 及之前的行情（仅支持最近约250个交易日）"
             }
     else:
-        row = df.iloc[-1].to_dict()
+        chosen = len(df) - 1
+        row = df.iloc[chosen].to_dict()
+
+    # 涨跌幅：用前一交易日收盘算；单根/首日没有昨收就不算
+    try:
+        close = float(row.get("close"))
+        prev_close = float(df.iloc[chosen - 1]["close"]) if chosen > 0 else None
+        if prev_close and prev_close > 0:
+            row["prev_close"] = round(prev_close, 2)
+            row["change_pct"] = round((close - prev_close) / prev_close * 100, 2)
+    except (TypeError, ValueError, KeyError, IndexError):
+        pass
 
     # 拍平为单个 dict（原来返回 列→{行号: 值} 的嵌套结构，模型读起来别扭）
     row.pop("timestamp", None)

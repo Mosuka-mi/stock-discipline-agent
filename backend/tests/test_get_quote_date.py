@@ -40,6 +40,7 @@ def test_get_quote_exact_date(monkeypatch):
     assert result["trade_date"] == "2026-12-11"
     assert result["close"] == 1542.0
     assert fake.calls[0][1]["count"] == 250
+    assert result["change_pct"] == 1.08
 
 
 def test_get_quote_non_trading_day_returns_prior_session(monkeypatch):
@@ -51,12 +52,14 @@ def test_get_quote_non_trading_day_returns_prior_session(monkeypatch):
     assert "2026-12-11" in result["date_note"]
 
 
-def test_get_quote_latest_still_single_bar(monkeypatch):
+def test_get_quote_latest_includes_prev_close_and_change_pct(monkeypatch):
     fake = _install(monkeypatch)
     result = gq.get_quote("600519")
     assert result["trade_date"] == "2026-12-11"
     assert "requested_date" not in result
-    assert fake.calls[0][1]["count"] == 1
+    assert fake.calls[0][1]["count"] == 2
+    assert result["prev_close"] == 1525.52
+    assert result["change_pct"] == 1.08
 
 
 def test_get_quote_rejects_bad_dates(monkeypatch):

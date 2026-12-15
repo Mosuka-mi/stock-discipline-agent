@@ -21,7 +21,7 @@ _SUFFIX_RE = re.compile(r"(?<!\d)(\d{6})\.(SH|SZ|BJ)(?![A-Za-z0-9])", re.I)
 
 # 强行情意图：出现任意一个就认为用户要报价
 _STRONG_RE = re.compile(
-    r"(股价|价格|什么价|最新价|当前价|多少钱|多钱|几块|收盘价?|开盘价?|最高价?|最低价?|点位|现价|报价|行情|成交量|成交额|多少点)"
+    r"(股价|价格|什么价|最新价|当前价|多少钱|多钱|几块|收盘价?|开盘价?|最高价?|最低价?|点位|现价|报价|行情|成交量|成交额|多少点|涨了(多少|几)?|跌了(多少|几)?|涨跌幅)"
 )
 
 # 弱行情意图：只有「今天表现」这类说法才认，避免把「最近表现怎么样」当成报价
@@ -63,6 +63,57 @@ _REL_DATE_RE = re.compile(
 )
 _ISO_DATE_RE = re.compile(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})")
 _CN_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日")
+
+
+_HOLDINGS_RE = re.compile(
+    r"^(?:查(?:一下|看)?|看看|列出|查看)?\s*"
+    r"(?:(?:我(?:的)?|当前|现在)?\s*持仓(?:列表|有哪些|是什么|情况|明细)?"
+    r"|我(?:的)?\s*持有的?股票(?:有哪些|是什么)?"
+    r"|我\s*持有(?:哪些|什么)股票)"
+    r"\s*[？?。!！\s]*$"
+)
+_HOLDINGS_VETO_RE = re.compile(
+    r"(分析|为什么|原因|建议|怎么|如何|成本|盈亏|赚|亏|卖|买|加仓|减仓|"
+    r"走势|行情|仓位|占比|集中|风险|哪个|哪只|要不要|估值|股价)"
+)
+
+
+def route_holdings(text: str) -> bool:
+    """只读持仓列表快路：仅匹配「我的持仓/我持有哪些股票」这类纯清单问法。"""
+    text = (text or "").strip()
+    if not text or len(text) > 40:
+        return False
+    if _HOLDINGS_VETO_RE.search(text):
+        return False
+    return bool(_HOLDINGS_RE.match(text))
+
+
+def render_holdings_answer(holdings) -> str:
+    """把 query_holdings 的返回渲染成确定性 Markdown。"""
+    if isinstance(holdings, dict):
+        if not holdings.get("ok", True):
+            return f"未查询到持仓：{holdings.get('msg') or '无记录'}。"
+        holdings = [holdings]
+    if not holdings:
+        return "当前没有持仓记录。可以在持仓页添加，或在对话里记录一笔买入。"
+    lines = ["**当前持仓**", "", "| 股票 | 数量 | 成本价 | 现价 | 市值 | 浮动盈亏 |",
+             "|---|---:|---:|---:|---:|---:|"]
+    total_value = 0.0
+    for h in holdings:
+        qty = float(h.get("quantity") or 0)
+        cost = float(h.get("cost_price") or 0)
+        cur = float(h.get("current_price") or 0)
+        mv = qty * cur
+        total_value += mv
+        pnl = f"{(cur - cost) / cost * 100:+.2f}%" if cost > 0 else "—"
+        name = h.get("name") or h.get("code") or "—"
+        lines.append(
+            f"| {name}（{h.get('code') or '—'}） | {qty:,.0f} | {cost:,.2f} | "
+            f"{cur:,.2f} | {mv:,.2f} | {pnl} |"
+        )
+    lines += ["", f"按持仓表现价估算总市值：{total_value:,.2f} 元。",
+              "现价来自持仓表（不自动刷新，可能不是实时行情）；仅供参考，不构成投资建议。"]
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -266,6 +317,10 @@ def render_quote_answer(route: QuoteRoute, result: object) -> str:
         return f"没查到 {name}（{symbol}）的收盘价，请稍后重试。"
 
     lines = [head, "", f"- 收盘：{close}"]
+    change_pct = _fmt(result.get("change_pct"))
+    if change_pct is not None:
+        sign = "+" if float(result.get("change_pct")) > 0 else ""
+        lines.append(f"- 涨跌幅：{sign}{change_pct}%")
     open_price = _fmt(result.get("open"))
     if open_price is not None:
         lines.append(f"- 开盘：{open_price}")

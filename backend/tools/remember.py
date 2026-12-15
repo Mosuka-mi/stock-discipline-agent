@@ -53,6 +53,8 @@ async def remember(content: str, category: str = "fact"):
                     .filter(
                         Memory.user_id == user_id,
                         Memory.embedding.isnot(None),
+                        # 复盘结论不参与普通记忆的语义去重：新偏好不该被一条教训挡住
+                        Memory.category != "reflection",
                     )
                     .order_by(dist)
                     .limit(1)

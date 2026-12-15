@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from routes import chat, holdings, conversations, memories, library, watch, trades, system, actions
+from services.memory_archive import archive_stale_memories, memory_archive_loop
 from services.watch import watch_loop
 
 
@@ -26,15 +27,26 @@ async def lifespan(app: FastAPI):
     # 盯盘调度：进程内后台循环，随服务启停；serverless 部署必须关掉（WATCH_ENABLED=0）
     watch_enabled = os.getenv("WATCH_ENABLED", "1") == "1"
     task = asyncio.create_task(watch_loop()) if watch_enabled else None
+    # 记忆自动归档：本地常驻进程每天检查一次；serverless 默认跟随 WATCH_ENABLED 关闭
+    archive_enabled = os.getenv(
+        "MEMORY_ARCHIVE_ENABLED", "1" if watch_enabled else "0"
+    ) == "1"
+    archive_task = asyncio.create_task(memory_archive_loop()) if archive_enabled else None
+    if archive_enabled:
+        try:
+            await asyncio.to_thread(archive_stale_memories)
+        except Exception:
+            pass
     try:
         yield
     finally:
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        for bg in (task, archive_task):
+            if bg is not None:
+                bg.cancel()
+                try:
+                    await bg
+                except asyncio.CancelledError:
+                    pass
         await mcp_bridge.stop()
 
 

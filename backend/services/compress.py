@@ -252,6 +252,34 @@ def _tool_notes_for_part(part: list[HistoryMsg]) -> list[str]:
     return notes
 
 
+def _load_conversation_state(cid: int):
+    from database import session
+    from models import Conversation
+
+    with session() as s:
+        conv = s.get(Conversation, cid)
+        if conv is None:
+            return None
+        return conv.summary_upto_message_id or 0, conv.summary
+
+
+def _commit_summary_if_cursor(cid: int, upto: int, new_summary: str, last_id: int) -> bool:
+    from database import session
+    from models import Conversation
+
+    with session() as s:
+        updated = (
+            s.query(Conversation)
+            .filter(Conversation.id == cid, _cursor_matches(upto))
+            .update(
+                {"summary": new_summary, "summary_upto_message_id": last_id},
+                synchronize_session=False,
+            )
+        )
+        s.commit()
+        return bool(updated)
+
+
 async def maybe_compress(cid: int | None, history: list[HistoryMsg]) -> tuple[list[dict], list[dict]]:
     """返回 (喂给模型的历史视图, 本次摘要调用的统计列表)。
 
@@ -259,14 +287,10 @@ async def maybe_compress(cid: int | None, history: list[HistoryMsg]) -> tuple[li
     """
     if cid is None or not history:
         return to_view(history), []
-    from database import session
-    from models import Conversation
-
-    with session() as s:
-        conv = s.get(Conversation, cid)
-        if conv is None:
-            return to_view(history), []
-        upto, summary = conv.summary_upto_message_id or 0, conv.summary
+    state = await asyncio.to_thread(_load_conversation_state, cid)
+    if state is None:
+        return to_view(history), []
+    upto, summary = state
     summary = summary if upto else None   # 旧版按条数记的游标换算不过来：当作未压缩，原文都在库里
 
     part = plan_fold(history, upto, RECENT_KEEP, SUMMARY_BATCH)
@@ -285,16 +309,9 @@ async def maybe_compress(cid: int | None, history: list[HistoryMsg]) -> tuple[li
         return render_view(summary, view_rows), attempts
 
     # 游标只在没人抢先推进时才写：两个请求同时折同一段时，后到的不覆盖先到的
-    with session() as s:
-        updated = (
-            s.query(Conversation)
-            .filter(Conversation.id == cid, _cursor_matches(upto))
-            .update(
-                {"summary": new_summary, "summary_upto_message_id": part[-1].id},
-                synchronize_session=False,
-            )
-        )
-        s.commit()
+    updated = await asyncio.to_thread(
+        _commit_summary_if_cursor, cid, upto, new_summary, part[-1].id
+    )
     if not updated:
         print("[B2] 摘要游标已被其他请求推进，本次结果不覆盖")
     return render_view(new_summary, [m for m in history if m.id > part[-1].id]), attempts
