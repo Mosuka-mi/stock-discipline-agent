@@ -34,7 +34,7 @@ def test_find_superseded_returns_only_marked(monkeypatch):
     ]
     monkeypatch.setattr(mc, "_candidates", lambda *a, **k: candidates)
 
-    async def fake_ask(prompt):
+    async def fake_ask(prompt, user_id=None):
         return '{"supersede": [3], "reason": "投资风格改变"}'
 
     monkeypatch.setattr(mc, "_ask_model", fake_ask)
@@ -48,7 +48,7 @@ def test_find_superseded_bad_output_keeps_all(monkeypatch):
         lambda *a, **k: [{"id": 3, "content": "x", "category": "fact", "dist": 0.3}],
     )
 
-    async def fake_ask(prompt):
+    async def fake_ask(prompt, user_id=None):
         return "不是 JSON"
 
     monkeypatch.setattr(mc, "_ask_model", fake_ask)
@@ -59,7 +59,7 @@ def test_find_superseded_falls_back_to_recent_when_no_vector(monkeypatch):
     recent = [{"id": 5, "content": "用户只买蓝筹股", "category": "preference", "dist": None}]
     monkeypatch.setattr(mc, "_recent_candidates", lambda *a, **k: recent)
 
-    async def fake_ask(prompt):
+    async def fake_ask(prompt, user_id=None):
         return '{"supersede": [5], "reason": "投资风格改变"}'
 
     monkeypatch.setattr(mc, "_ask_model", fake_ask)
@@ -73,7 +73,7 @@ def test_find_superseded_llm_error_keeps_all(monkeypatch):
         lambda *a, **k: [{"id": 3, "content": "x", "category": "fact", "dist": 0.3}],
     )
 
-    async def boom(prompt):
+    async def boom(prompt, user_id=None):
         raise RuntimeError("timeout")
 
     monkeypatch.setattr(mc, "_ask_model", boom)

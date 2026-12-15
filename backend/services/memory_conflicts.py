@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 import re
+import time
 
 CANDIDATE_K = 6              # 候选旧记忆条数
 # 与召回阈值一致：实测相关 0.33~0.58、无关 0.65+，取 0.60 把"可能被同时召回"的都纳入候选
@@ -145,10 +146,12 @@ def _recent_candidates(user_id: int, category: str | None = None,
         ]
 
 
-async def _ask_model(prompt: str) -> str:
+async def _ask_model(prompt: str, user_id: int | None = None) -> str:
+    resolved_model = os.getenv("MODEL")
+    started = time.perf_counter()
     resp = await asyncio.wait_for(
         _get_client().chat.completions.create(
-            model=os.getenv("MODEL"),
+            model=resolved_model,
             messages=[
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": prompt},
@@ -157,6 +160,16 @@ async def _ask_model(prompt: str) -> str:
         ),
         timeout=LLM_TIMEOUT,
     )
+    try:
+        from services.llm_usage import record_usage_async
+
+        await record_usage_async(
+            phase="conflict", route="memory_conflict", model=resolved_model,
+            user_id=user_id, usage=getattr(resp, "usage", None),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    except Exception as exc:
+        print(f"[usage] 记录记忆冲突调用失败（忽略）: {exc}")
     return resp.choices[0].message.content or ""
 
 
@@ -177,7 +190,7 @@ async def find_superseded(user_id: int, content: str, vec: list[float] | None,
     if not candidates:
         return []
     try:
-        text = await _ask_model(build_prompt(content, candidates))
+        text = await _ask_model(build_prompt(content, candidates), user_id=user_id)
     except Exception as e:
         print(f"[memory] 冲突判定失败，保留旧记忆: {type(e).__name__}: {e}")
         return []

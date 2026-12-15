@@ -21,7 +21,7 @@ from models import (
     Holding, MonthlyReport, TradeLog, TradeOutcome, TradePostmortem, WeeklyReport,
 )
 from services import industry as industry_svc
-from services import portfolio_context, sector_heat as sector_heat_svc, trade_percentile
+from services import portfolio_context, quota, sector_heat as sector_heat_svc, trade_percentile
 from services.sector_heat_store import load_for_code as load_heat_from_db
 from services.postmortem import evaluate_postmortem, review_text_from_row
 from services.trade_rows import (
@@ -109,6 +109,13 @@ def _portfolio(user_id: int, code: str) -> dict | None:
     if not this_value:
         return None
     return portfolio_context.describe(this_value=this_value, other_values=values)
+
+
+def _ensure_quota(user_id: int) -> None:
+    """会触发模型调用的报表/复盘入口先做配额检查。"""
+    note = quota.check(user_id)
+    if note:
+        raise HTTPException(status_code=429, detail=note)
 
 
 def _load_or_404(trade_id: int, user_id: int) -> TradeLog:
@@ -338,6 +345,7 @@ async def generate_weekly_ai_report(
     """
     if refresh:
         _auto_refresh_outcomes(user.id, week_start, week_start + timedelta(days=6))
+    _ensure_quota(user.id)
     report, trades, prev_report, _, digest = _narrative_input(
         user.id, week_start, min_sample
     )
@@ -362,7 +370,7 @@ async def generate_weekly_ai_report(
                 "data": {**_stored_payload(report, stored, digest), "cached": True},
             }
 
-    result = await generate_weekly_narrative(report, trades, prev_report)
+    result = await generate_weekly_narrative(report, trades, prev_report, user_id=user.id)
 
     with session() as s:
         row = (
@@ -487,6 +495,7 @@ async def generate_monthly_ai_report(
     if refresh:
         start, end = month_bounds(month_start)
         _auto_refresh_outcomes(user.id, start, end)
+    _ensure_quota(user.id)
     report, trades, prev_report, _, digest = _monthly_input(
         user.id, month_start, min_sample
     )
@@ -511,7 +520,7 @@ async def generate_monthly_ai_report(
                 "data": {**_stored_payload(report, stored, digest), "cached": True},
             }
 
-    result = await generate_monthly_narrative(report, trades, prev_report)
+    result = await generate_monthly_narrative(report, trades, prev_report, user_id=user.id)
 
     with session() as s:
         row = (
@@ -621,6 +630,7 @@ def get_postmortem(trade_id: int, user: UserRef = Depends(get_current_user)):
 
 @router.post("/trades/{trade_id}/postmortem")
 async def create_postmortem(trade_id: int, user: UserRef = Depends(get_current_user)):
+    _ensure_quota(user.id)
     trade = _load_or_404(trade_id, user.id).to_dict()
 
     with session() as s:
@@ -647,6 +657,7 @@ async def create_postmortem(trade_id: int, user: UserRef = Depends(get_current_u
             outcome=outcome,
             percentile=percentile,
             portfolio=_portfolio(user.id, trade["code"]),
+            user_id=user.id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=f"评价输出不合格：{exc}") from exc

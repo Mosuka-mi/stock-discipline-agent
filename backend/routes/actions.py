@@ -5,13 +5,16 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from auth import UserRef, get_current_user
-from services import actions
+from services import actions, quota
 
 router = APIRouter()
 
 
 @router.post("/actions/{action_id}/confirm")
 async def confirm_action(action_id: int, user: UserRef = Depends(get_current_user)):
+    note = quota.check(user.id)
+    if note:
+        raise HTTPException(status_code=429, detail=note)
     outcome = await actions.confirm(action_id, user.id)
     if outcome is None:
         raise HTTPException(status_code=404, detail="待确认操作不存在")

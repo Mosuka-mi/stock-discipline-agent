@@ -1,7 +1,7 @@
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, SmallInteger, String, Numeric, DateTime, Date, Boolean, JSON,
-    BigInteger, ForeignKey, Text, CheckConstraint, Index, UniqueConstraint,
+    BigInteger, ForeignKey, Text, CheckConstraint, Index, UniqueConstraint, text,
 )
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
@@ -146,6 +146,7 @@ class ToolCall(base):
     status = Column(String(12), nullable=False, default="success", server_default="success", comment="success/interrupted/failed")
     created_at = Column(DateTime, nullable=False, default=datetime.now)
     latency_ms = Column(Integer, nullable=True, comment="工具调用耗时（毫秒）")
+    request_id = Column(String(64), nullable=True, comment="一次聊天请求的追踪 id")
     def to_dict(self):
         return {
             "id": self.id,
@@ -157,28 +158,41 @@ class ToolCall(base):
             "status": self.status,
             "created_at": self.created_at,
             "latency_ms": self.latency_ms,
+            "request_id": self.request_id,
         }
 
 class LlmCall(base):
-    """每次 LLM 调用的成本明细：一次问答可能包含多次工具判断 + 一次最终回答"""
+    """每次 LLM 调用的成本明细：一次问答可能包含多次工具判断 + 一次最终回答
+
+    2026-12-15 起 conversation_id/message_id 可空：事后评价、周报/月报、记忆冲突、
+    embedding 等非聊天入口也统一写这张表，用 user_id 归属用户。
+    """
     __tablename__ = "llm_calls"
     __table_args__ = (
-        CheckConstraint("phase IN ('tool', 'answer', 'summary')", name="ck_llm_call_phase"),
+        CheckConstraint(
+            "phase IN ('tool', 'answer', 'summary', 'fast_path', "
+            "'postmortem', 'weekly', 'monthly', 'conflict', 'embedding')",
+            name="ck_llm_call_phase",
+        ),
+        Index("ix_llm_calls_user_created", "user_id", "created_at"),
     )
     id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     conversation_id = Column(
         Integer,
         ForeignKey("conversations.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     message_id = Column(
         Integer,
         ForeignKey("messages.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
-    phase = Column(String(10), nullable=False, comment="tool=工具判断阶段，answer=最终回答阶段，summary=上下文压缩摘要")
+    phase = Column(String(12), nullable=False, comment="tool/answer/summary/fast_path/postmortem/weekly/monthly/conflict/embedding")
+    route = Column(String(30), nullable=True, comment="quote_direct / agent / postmortem / weekly / monthly / memory_conflict / embedding")
+    request_id = Column(String(64), nullable=True, comment="一次请求的追踪 id")
     model = Column(String(50), nullable=False)
     prompt_tokens = Column(Integer, nullable=True, comment="输入 tokens（服务端未返回时为 NULL）")
     completion_tokens = Column(Integer, nullable=True, comment="输出 tokens")
@@ -191,9 +205,12 @@ class LlmCall(base):
     def to_dict(self):
         return {
             "id": self.id,
+            "user_id": self.user_id,
             "conversation_id": self.conversation_id,
             "message_id": self.message_id,
             "phase": self.phase,
+            "route": self.route,
+            "request_id": self.request_id,
             "model": self.model,
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
@@ -404,6 +421,14 @@ class PendingAction(base):
             name="ck_pending_action_status",
         ),
         Index("ix_pending_actions_user_created", "user_id", "created_at"),
+        Index(
+            "ux_pending_actions_idempotency_active",
+            "user_id", "idempotency_key",
+            unique=True,
+            postgresql_where=text(
+                "idempotency_key IS NOT NULL AND status IN ('pending','executing')"
+            ),
+        ),
     )
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -417,8 +442,10 @@ class PendingAction(base):
     args = Column(JSONB, nullable=False, comment="模型给出的实参：确认后原样执行，不允许二次编辑")
     preview = Column(Text, nullable=False, comment="给用户看的一句话：确认前必须能看懂要做什么")
     status = Column(String(12), nullable=False, default="pending", server_default="pending")
+    idempotency_key = Column(String(64), nullable=True, comment="sha256(tool+canonical args)：活跃提案唯一")
     result = Column(JSONB, nullable=True, comment="执行结果或失败原因；取消/过期时为空")
     created_at = Column(DateTime, nullable=False, default=datetime.now)
+    started_at = Column(DateTime, nullable=True, comment="进入 executing 的时间，用于崩溃恢复判断")
     resolved_at = Column(DateTime, nullable=True)
 
     def to_dict(self):
@@ -429,7 +456,9 @@ class PendingAction(base):
             "preview": self.preview,
             "status": self.status,
             "result": self.result,
+            "idempotency_key": self.idempotency_key,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None,
+            "started_at": self.started_at.strftime("%Y-%m-%d %H:%M:%S") if self.started_at else None,
             "resolved_at": self.resolved_at.strftime("%Y-%m-%d %H:%M:%S") if self.resolved_at else None,
         }
 

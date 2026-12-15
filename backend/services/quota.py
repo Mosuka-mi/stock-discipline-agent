@@ -33,10 +33,15 @@ def _since() -> datetime:
 def usage(user_id: int) -> dict:
     since = _since()
     with session() as s:
+        # 2026-12-15 起所有 LLM 入口都写 user_id；fast_path 是确定性行情直连（0 LLM），
+        # 记台账但不占模型调用配额。
         llm_calls, tokens = (
             s.query(func.count(LlmCall.id), func.coalesce(func.sum(LlmCall.total_tokens), 0))
-            .join(Conversation, Conversation.id == LlmCall.conversation_id)
-            .filter(Conversation.user_id == user_id, LlmCall.created_at >= since)
+            .filter(
+                LlmCall.user_id == user_id,
+                LlmCall.created_at >= since,
+                LlmCall.phase != "fast_path",
+            )
             .one()
         )
         tool_calls = (

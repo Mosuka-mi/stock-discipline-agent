@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import date, datetime
 
 __all__ = [
@@ -338,6 +339,7 @@ async def evaluate_postmortem(
     percentile: dict | None = None,
     portfolio: dict | None = None,
     model: str | None = None,
+    user_id: int | None = None,
 ) -> dict:
     """调一次模型并校验输出。不写库；调用方自行决定存哪里。"""
     messages = build_messages(
@@ -350,11 +352,23 @@ async def evaluate_postmortem(
         portfolio=portfolio,
     )
 
+    resolved_model = model or os.getenv("MODEL")
+    started = time.perf_counter()
     resp = await _get_client().chat.completions.create(
-        model=model or os.getenv("MODEL"),
+        model=resolved_model,
         messages=messages,
         temperature=0.2,
     )
+    try:
+        from services.llm_usage import record_usage_async
+
+        await record_usage_async(
+            phase="postmortem", route="postmortem", model=resolved_model,
+            user_id=user_id, usage=getattr(resp, "usage", None),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    except Exception as exc:
+        print(f"[usage] 记录事后评价调用失败（忽略）: {exc}")
     text = resp.choices[0].message.content or ""
 
     missing_any = not all([industry, sector_heat, outcome, percentile, portfolio])

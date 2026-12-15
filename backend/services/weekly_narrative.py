@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 from services.narrative_common import (
@@ -311,19 +312,32 @@ async def generate_weekly_narrative(
     trades: list[dict],
     prev_report: dict | None = None,
     model: str | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
     """调模型；校验失败重试一次，仍失败或调用异常则降级为确定性文案。"""
     messages = build_messages(report, trades, prev_report)
+    resolved_model = model or os.getenv("MODEL")
     last_error: Exception | None = None
     raw = ""
 
     for _ in range(2):
         try:
+            started = time.perf_counter()
             resp = await get_client().chat.completions.create(
-                model=model or os.getenv("MODEL"),
+                model=resolved_model,
                 messages=messages,
                 temperature=0.2,
             )
+            try:
+                from services.llm_usage import record_usage_async
+
+                await record_usage_async(
+                    phase="weekly", route="weekly", model=resolved_model,
+                    user_id=user_id, usage=getattr(resp, "usage", None),
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                )
+            except Exception as exc:
+                print(f"[usage] 记录周报调用失败（忽略）: {exc}")
             raw = resp.choices[0].message.content or ""
             narrative = parse_narrative(raw, report, trades, prev_report)
             return {

@@ -3,7 +3,9 @@
 职责单一：只做向量化，不碰数据库与记忆业务。
 失败直接抛异常，降级策略（写入留 NULL / 召回退回全量）由调用方决定。
 """
+import asyncio
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -40,11 +42,25 @@ async def embed(text: str) -> list[float]:
     if not text:
         raise ValueError("embed 输入不能为空")
 
+    started = time.perf_counter()
     resp = await _client.embeddings.create(
         model=EMBEDDING_MODEL,
         input=text,
         timeout=15,
     )
+    try:
+        from auth import current_user_id
+        from services.llm_usage import record_usage
+
+        uid = current_user_id.get(None)
+        await asyncio.to_thread(
+            record_usage,
+            phase="embedding", route="embedding", model=EMBEDDING_MODEL,
+            user_id=uid, usage=getattr(resp, "usage", None),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    except Exception:
+        pass
     vec = resp.data[0].embedding
     if len(vec) != EMBEDDING_DIM:
         raise ValueError(f"embedding 维度异常：期望 {EMBEDDING_DIM}，实际 {len(vec)}")

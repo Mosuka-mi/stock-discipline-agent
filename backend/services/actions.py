@@ -10,12 +10,15 @@
         pending → expired（超过 TTL）
 """
 import asyncio
+import hashlib
 import inspect
+import json
 import os
 from datetime import datetime, timedelta
 
 from database import session
 from models import PendingAction
+from sqlalchemy.exc import IntegrityError
 
 WRITE_TOOLS = {"record_trade", "remember", "forget_memory"}
 CONFIRM_TTL_MINUTES = 10
@@ -28,6 +31,24 @@ _SIDE = {"buy": "买入", "sell": "卖出"}
 def _short(value, limit: int = 60) -> str:
     text = " ".join(str(value if value is not None else "").split())
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+def canonical_args(args: dict) -> str:
+    """规范化参数序列化：键顺序/空格不影响幂等键。"""
+    try:
+        return json.dumps(args, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    except Exception:
+        return str(args)
+
+
+def idempotency_key(tool_name: str, args: dict, client_msg_id: str | None = None) -> str:
+    """同一条用户消息（client_msg_id）+ 同工具 + 同参数 → 同一个提案。
+
+    带上 client_msg_id 很关键：同一天后再次买同一只票、相同价格数量是合法的新交易，
+    不能因为不久前有过相同参数的历史提案就被判成重复；重试沿用同一 client_msg_id 才复用。
+    """
+    raw = f"{tool_name}|{canonical_args(args)}|{client_msg_id or ''}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def validate_proposal(tool_name: str, args: dict) -> str | None:
@@ -102,37 +123,54 @@ def create_pending(
     message_id: int | None,
     tool_name: str,
     args: dict,
+    client_msg_id: str | None = None,
 ) -> dict:
-    """登记一条待确认操作。返回给工具层的提案回执（不含执行结果）。"""
+    """登记一条待确认操作。返回给工具层的提案回执（不含执行结果）。
+
+    幂等由两层保证：
+    1. 应用层按 (user_id, idempotency_key) 查已有 pending/executing/executed；
+    2. 数据库部分唯一索引只约束活跃提案（pending/executing），并发插入时另一个
+       请求会命中 IntegrityError，随后回读已有提案并复用。
+    """
     now = datetime.now()
+    key = idempotency_key(tool_name, args, client_msg_id)
     with session() as s:
-        # 幂等：同一用户、同一工具、同样参数已有未过期/已执行的提案时，复用那一条。
-        # 重试/重复提问不会制造两条可分别确认的 pending → 不会重复记交易。
-        recent = (
+        existing = (
             s.query(PendingAction)
-            .filter(PendingAction.user_id == user_id, PendingAction.tool_name == tool_name)
+            .filter(
+                PendingAction.user_id == user_id,
+                PendingAction.idempotency_key == key,
+                PendingAction.status.in_(("pending", "executing", "executed")),
+            )
             .order_by(PendingAction.id.desc())
-            .limit(30)
-            .all()
+            .first()
         )
-        for item in recent:
-            if item.args != args:
-                continue
-            if item.status in ("pending", "executing"):
-                if item.created_at >= now - timedelta(minutes=CONFIRM_TTL_MINUTES):
-                    return {
-                        "id": item.id, "preview": item.preview,
-                        "reused": True, "status": item.status,
-                    }
-                if item.status == "pending":
-                    item.status = "expired"
-                    item.resolved_at = now
-                    s.commit()
-                continue
-            if item.status == "executed":
+        if existing is not None:
+            if existing.status == "executed":
                 return {
-                    "id": item.id, "preview": item.preview,
-                    "reused": True, "status": "executed", "result": item.result,
+                    "id": existing.id, "preview": existing.preview,
+                    "reused": True, "status": "executed", "result": existing.result,
+                }
+            if existing.status == "pending" and existing.created_at < now - timedelta(minutes=CONFIRM_TTL_MINUTES):
+                existing.status = "expired"
+                existing.resolved_at = now
+                s.commit()
+            elif existing.status == "executing":
+                started = existing.started_at or existing.created_at
+                if started < now - timedelta(minutes=STALE_EXECUTING_MINUTES):
+                    existing.status = "failed"
+                    existing.result = {"error": "执行中断或超时，已标记失败；请重新发起该操作"}
+                    existing.resolved_at = now
+                    s.commit()
+                else:
+                    return {
+                        "id": existing.id, "preview": existing.preview,
+                        "reused": True, "status": existing.status,
+                    }
+            else:
+                return {
+                    "id": existing.id, "preview": existing.preview,
+                    "reused": True, "status": existing.status,
                 }
 
         row = PendingAction(
@@ -142,6 +180,7 @@ def create_pending(
             tool_name=tool_name,
             args=args,
             preview=build_preview(tool_name, args),
+            idempotency_key=key,
         )
         s.add(row)
         # 顺手清掉一周前已了结的动作：确认状态本身没有长期留存价值
@@ -149,7 +188,26 @@ def create_pending(
             PendingAction.resolved_at.isnot(None),
             PendingAction.resolved_at < now - timedelta(days=7),
         ).delete(synchronize_session=False)
-        s.commit()
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            winner = (
+                s.query(PendingAction)
+                .filter(
+                    PendingAction.user_id == user_id,
+                    PendingAction.idempotency_key == key,
+                    PendingAction.status.in_(("pending", "executing", "executed")),
+                )
+                .order_by(PendingAction.id.desc())
+                .first()
+            )
+            if winner is None:
+                raise
+            return {
+                "id": winner.id, "preview": winner.preview,
+                "reused": True, "status": winner.status, "result": winner.result,
+            }
         return {"id": row.id, "preview": row.preview}
 
 
@@ -196,7 +254,7 @@ async def confirm(action_id: int, user_id: int) -> dict | None:
                 PendingAction.status == "pending",
                 PendingAction.created_at >= now - timedelta(minutes=CONFIRM_TTL_MINUTES),
             )
-            .update({"status": "executing"}, synchronize_session=False)
+            .update({"status": "executing", "started_at": now}, synchronize_session=False)
         )
         s.commit()
         row = s.get(PendingAction, action_id)
@@ -209,11 +267,8 @@ async def confirm(action_id: int, user_id: int) -> dict | None:
                 s.commit()
             elif (
                 row.status == "executing"
-                # 动作最多可在 TTL 内被确认，所以「执行中」要等 TTL + 宽限才算陈旧，
-                # 避免把刚确认、正在执行的正常请求误判成崩溃残留
-                and row.created_at < now - timedelta(
-                    minutes=CONFIRM_TTL_MINUTES + STALE_EXECUTING_MINUTES
-                )
+                and (row.started_at or row.created_at)
+                < now - timedelta(minutes=STALE_EXECUTING_MINUTES)
             ):
                 # 进程在 pending→executing 后崩溃/被杀：卡住的行要能恢复，
                 # 否则用户永远看到「执行中」且无法重试。
