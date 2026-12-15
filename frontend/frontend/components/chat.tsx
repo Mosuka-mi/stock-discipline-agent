@@ -127,6 +127,7 @@ type StreamEvent =
   | { type: "delta"; content: string }
   | ({ type: "tool" } & ToolCallEvent)
   | ({ type: "usage" } & Usage)
+  | { type: "ping"; stage?: string }
   | { type: "done"; status: string }
   | {
       type: "confirmation";

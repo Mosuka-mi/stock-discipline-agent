@@ -143,6 +143,27 @@ def plan_holding_update(old_qty: int, old_cost: float, side: str,
             "previous_quantity": old_qty, "oversold": qty > old_qty}
 
 
+def holding_open_since(trades: list[tuple[datetime, str, int]]) -> datetime | None:
+    """按买卖数量重放，返回当前持仓最近一次「从 0 变正」的买入时间。
+
+    解决清仓后再买回仍用历史最早买入算持有天数的问题：一笔卖出对应的持有期
+    应从本轮建仓开始算。纯函数，便于单测。
+    """
+    qty = 0
+    open_since = None
+    for ts, side, amount in trades:
+        qty_abs = int(amount or 0)
+        if side == "buy":
+            if qty == 0:
+                open_since = ts
+            qty += qty_abs
+        else:
+            qty = max(qty - qty_abs, 0)
+            if qty == 0:
+                open_since = None
+    return open_since
+
+
 def _apply_holding_update(s, user_id: int, code: str, name: str, side: str,
                           price: float, qty: int) -> dict:
     """确认执行时同步持仓表。与流水写入共用同一个事务，任一失败一起回滚。"""
@@ -212,10 +233,12 @@ def record_trade(
     snap = _snapshot(symbol, when.date())
     if snap is None:
         return {"error": f"{code} 在 {when.date()} 没有可用行情（停牌、新股或超出历史范围）"}
+    snapshot_stale = snap["trade_date"] != when.date().isoformat()
 
     user_id = current_user_id.get()
+    when_naive = when.replace(tzinfo=None)
 
-    # 卖出时才有的两项：成本价来自持仓表，持有天数来自最早的买入流水
+    # 卖出时才有的两项：成本价来自持仓表，持有天数按「本轮建仓」重放买卖流水计算
     pnl_pct = None
     hold_days = None
     with session() as s:
@@ -228,22 +251,47 @@ def record_trade(
             cost = float(holding.cost_price)
             pnl_pct = round((float(price) - cost) / cost * 100, 2)
 
-        first_buy = (
-            s.query(TradeLog.ts)
+        if side == "sell":
+            prior = (
+                s.query(TradeLog.ts, TradeLog.side, TradeLog.qty)
+                .filter(
+                    TradeLog.user_id == user_id,
+                    TradeLog.code == code,
+                    TradeLog.ts < when_naive,
+                )
+                .order_by(TradeLog.ts, TradeLog.id)
+                .all()
+            )
+            open_since = holding_open_since(
+                [(r.ts, r.side, int(r.qty or 0)) for r in prior]
+            )
+            if open_since is not None:
+                hold_days = max((when_naive - open_since).days, 0)
+
+        # 幂等兜底：同用户、同代码/方向/数量/成交时间且价格相同的流水视为重复
+        candidates = (
+            s.query(TradeLog.id, TradeLog.price)
             .filter(
                 TradeLog.user_id == user_id,
                 TradeLog.code == code,
-                TradeLog.side == "buy",
+                TradeLog.side == side,
+                TradeLog.qty == int(qty),
+                TradeLog.ts == when_naive,
             )
-            .order_by(TradeLog.ts)
-            .first()
+            .all()
         )
-        if first_buy is not None:
-            hold_days = max((when.replace(tzinfo=None) - first_buy.ts).days, 0)
+        dup_id = next(
+            (row[0] for row in candidates if abs(float(row[1]) - float(price)) < 0.005),
+            None,
+        )
+        if dup_id is not None:
+            return {
+                "error": f"疑似重复流水：已存在相同成交信息的交易 #{dup_id}，未重复记录",
+                "duplicate_trade_id": dup_id,
+            }
 
         # 近期流水：当日（成交前）全部 + 前 24h 同标的，供 overtrade / revenge_trade 判定。
         # 本笔尚未落库，查出来的天然不含自身；ts 统一转成带时区，与库的契约对齐。
-        when_naive = when.replace(tzinfo=None)
         day_start = when_naive.replace(hour=0, minute=0, second=0, microsecond=0)
         window_start = when_naive - timedelta(hours=24)
         recent_rows = (
@@ -384,11 +432,18 @@ def record_trade(
         notes.append(f"仓位占比 {position_pct_after}% 按持仓表现价估算，仅供参考")
     if side == "sell" and hold_days is None:
         notes.append("没有该股的买入流水，持有天数未知，止损拖延规则未参与判定")
+    if snapshot_stale:
+        notes.append(
+            f"当日日K尚未生成，行情快照取最近交易日 {snap['trade_date']}；"
+            "盘中记录的评分可能基于上一交易日"
+        )
 
     return {
         "ok": True,
         "id": row_id,
         "date": snap["trade_date"],
+        "snapshot_date": snap["trade_date"],
+        "snapshot_stale": snapshot_stale,
         "code": code,
         "name": snap["name"],
         "side": side,

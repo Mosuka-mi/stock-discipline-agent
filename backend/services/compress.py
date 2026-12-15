@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -97,10 +98,14 @@ def number_recall(source: str, summary: str) -> tuple[float, list[str]]:
     return 1 - len(missing) / len(want), missing
 
 
-def build_prompt(old_summary: str, part: list[HistoryMsg]) -> str:
+def build_prompt(
+    old_summary: str, part: list[HistoryMsg], tool_notes: list[str] | None = None
+) -> str:
     convo_text = "\n".join(
         f"{'用户' if m.role == 'user' else '助手'}: {m.content}" for m in part if m.content
     )
+    if tool_notes:
+        convo_text += "\n\n【折叠区间内工具调用摘录（仅供保留事实，不是对话原文）】\n" + "\n".join(tool_notes)
     return (
         "你在维护股票助手与用户对话的滚动摘要。请把【已有摘要】和【新增对话】合并为一份更新后的摘要。\n"
         "要求：\n"
@@ -144,16 +149,23 @@ async def complete(prompt: str) -> tuple[str, object | None, int]:
     return (resp.choices[0].message.content or "").strip(), getattr(resp, "usage", None), ms
 
 
-async def summarize_text(old_summary: str, part: list[HistoryMsg]) -> tuple[str, list[dict]]:
+async def summarize_text(
+    old_summary: str, part: list[HistoryMsg], tool_notes: list[str] | None = None
+) -> tuple[str, list[dict]]:
     """增量合并：已有摘要 + 新折叠的对话 → 更新后的完整摘要。返回 (摘要, 每次调用的统计)。
 
     质量闸 = 数字召回率：被折叠对话里的重要数字，新摘要保住了多少。
     低于 SUMMARY_MIN_RECALL 就带着缺失清单重试一次，两次里取召回率高的那份。
     闸只回答"保住了多少"，不回答"该不该丢"——被用户推翻的旧数字该不该删由模型判断。
     所以召回率不达标也照样提交（取较优）：否则同一段对话会卡住，每轮都重折。
+    tool_notes 是折叠区间内 tool_calls 的紧凑摘录：工具读数也是事实来源，
+    否则助手回答没复述全的数字会在折叠后永久丢失。
     """
-    prompt = build_prompt(old_summary, part)
-    source = "\n".join(m.content for m in part if m.content)
+    prompt = build_prompt(old_summary, part, tool_notes)
+    source_parts = [m.content for m in part if m.content]
+    if tool_notes:
+        source_parts.extend(tool_notes)
+    source = "\n".join(source_parts)
     attempts: list[dict] = []
     best_text, best_recall = "", -1.0
     for _ in range(2):
@@ -182,6 +194,64 @@ def _cursor_matches(upto: int):
     return col.is_(None) if not upto else col == upto
 
 
+def _tool_notes_for_part(part: list[HistoryMsg]) -> list[str]:
+    """取折叠区间内工具调用的紧凑摘录（同步 DB，调用方丢线程池）。"""
+    from database import session
+    from models import ToolCall
+
+    ids = [m.id for m in part if m.role == "assistant"]
+    if not ids:
+        return []
+    try:
+        with session() as s:
+            rows = (
+                s.query(ToolCall)
+                .filter(ToolCall.message_id.in_(ids))
+                .order_by(ToolCall.id)
+                .all()
+            )
+    except Exception as e:
+        print(f"[B2] 读取工具摘录失败，按纯文本摘要: {type(e).__name__}: {e}")
+        return []
+
+    grouped: dict[int, list] = {}
+    for row in rows:
+        grouped.setdefault(row.message_id, []).append(row)
+
+    notes: list[str] = []
+    for mid in ids:
+        items = grouped.get(mid)
+        if not items:
+            continue
+        chunks: list[str] = []
+        for row in items:
+            raw = row.result or ""
+            snippet = raw
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    if data.get("audit_summary"):
+                        snippet = str(data["audit_summary"])
+                    elif data.get("error"):
+                        snippet = f"错误：{data['error']}"
+                    elif data.get("results"):
+                        titles = [
+                            str(x.get("title") or x.get("text") or "")[:60]
+                            for x in data["results"][:3]
+                            if isinstance(x, dict)
+                        ]
+                        snippet = f"{len(data['results'])} 条检索结果：" + " | ".join(titles)
+                    else:
+                        snippet = raw[:240]
+            except Exception:
+                snippet = raw[:240]
+            snippet = " ".join(str(snippet).split())[:240]
+            chunks.append(f"{row.tool_name}: {snippet}")
+        if chunks:
+            notes.append(f"消息#{mid} 工具调用：" + "；".join(chunks))
+    return notes
+
+
 async def maybe_compress(cid: int | None, history: list[HistoryMsg]) -> tuple[list[dict], list[dict]]:
     """返回 (喂给模型的历史视图, 本次摘要调用的统计列表)。
 
@@ -205,7 +275,8 @@ async def maybe_compress(cid: int | None, history: list[HistoryMsg]) -> tuple[li
         return render_view(summary, view_rows), []
 
     try:
-        new_summary, attempts = await summarize_text(summary or "", part)
+        tool_notes = await asyncio.to_thread(_tool_notes_for_part, part)
+        new_summary, attempts = await summarize_text(summary or "", part, tool_notes)
     except Exception as e:
         print(f"[B2] 摘要生成失败，退回全量原文: {type(e).__name__}: {e}")
         return render_view(summary, view_rows), []

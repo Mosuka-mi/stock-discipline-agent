@@ -19,19 +19,25 @@ _states: dict[str, dict] = {}
 
 
 def _state(name: str) -> dict:
-    return _states.setdefault(name, {"failures": 0, "open_until": 0.0, "last_error": ""})
+    return _states.setdefault(
+        name, {"failures": 0, "open_until": 0.0, "last_error": "", "half_open": False}
+    )
 
 
 def allow(name: str) -> bool:
-    """是否放行。熔断到期后自动半开：给一次试探机会。"""
+    """是否放行。熔断到期后自动半开：只放一个试探请求，期间其他请求仍快速失败。"""
     now = time.time()
     with _lock:
         state = _state(name)
         if state["open_until"] and now < state["open_until"]:
             return False
         if state["open_until"] and now >= state["open_until"]:
+            # 只标记半开，不清空 failures：试探失败要立刻重新熔断
             state["open_until"] = 0.0
-            state["failures"] = 0
+            state["half_open"] = True
+            return True
+        if state.get("half_open"):
+            return False
         return True
 
 
@@ -41,10 +47,18 @@ def record(name: str, ok: bool, error: str = "") -> None:
         if ok:
             state["failures"] = 0
             state["open_until"] = 0.0
+            state["half_open"] = False
             state["last_error"] = ""
             return
-        state["failures"] += 1
         state["last_error"] = error[:200]
+        if state.get("half_open"):
+            # 半开试探失败：立即重新打开，不等再连续失败到阈值
+            state["half_open"] = False
+            state["failures"] = FAIL_THRESHOLD
+            state["open_until"] = time.time() + OPEN_SECONDS
+            print(f"[circuit] {name} 半开试探失败，重新熔断 {OPEN_SECONDS:g}s")
+            return
+        state["failures"] += 1
         if state["failures"] >= FAIL_THRESHOLD and not state["open_until"]:
             state["open_until"] = time.time() + OPEN_SECONDS
             print(f"[circuit] {name} 连续失败 {state['failures']} 次，熔断 {OPEN_SECONDS:g}s")
@@ -67,6 +81,7 @@ def snapshot() -> dict:
             name: {
                 "failures": state["failures"],
                 "open": bool(state["open_until"] and now < state["open_until"]),
+                "half_open": bool(state.get("half_open")),
                 "open_seconds_left": max(0, int(state["open_until"] - now)),
                 "last_error": state["last_error"],
             }

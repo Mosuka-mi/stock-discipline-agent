@@ -5,9 +5,10 @@
 路由是纯函数，不碰数据库/网络，便于单测和一键回滚。
 """
 from dataclasses import dataclass
-from datetime import date as date_cls, timedelta
+from datetime import date as date_cls, datetime, timedelta
 import math
 import re
+from zoneinfo import ZoneInfo
 
 from services.entity import detect_stocks
 from services.symbols import INDEX_ALIASES, STOCK_ALIASES
@@ -91,7 +92,8 @@ def route_quote(
         return None
 
     target = targets[0]
-    today = today or date_cls.today()
+    # 日期路由按 A 股交易日时区算：部署在 UTC 主机上时不能用本地日期
+    today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
     # 先把标的名称/代码挖掉，避免「今天国际」里的「今天」被当成日期
     date_text = text.replace(target.name, " " * len(target.name))
     if target.code:

@@ -80,3 +80,14 @@ def test_apply_holding_update_imports_model_in_own_scope(monkeypatch):
     assert plan["action"] == "created"
     assert plan["quantity"] == 100
     assert len(s.added) == 1
+
+def test_holding_open_since_resets_after_clear_and_rebuy():
+    from datetime import datetime
+    from tools.record_trade import holding_open_since
+
+    t1 = datetime(2026, 1, 1, 10)
+    t2 = datetime(2026, 1, 5, 10)
+    t3 = datetime(2026, 2, 1, 10)
+    assert holding_open_since([(t1, "buy", 100), (t2, "sell", 100), (t3, "buy", 200)]) == t3
+    assert holding_open_since([(t1, "buy", 100), (t2, "sell", 50)]) == t1
+    assert holding_open_since([(t1, "buy", 100), (t2, "sell", 100)]) is None
