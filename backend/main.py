@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from routes import (
     chat, holdings, conversations, memories, library, watch, trades, system, actions, preflight,
+    trades_import,
 )
 from services.memory_archive import archive_stale_memories, memory_archive_loop
 from services.watch import watch_loop
@@ -102,3 +103,4 @@ app.include_router(trades.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
 app.include_router(actions.router, prefix="/api")
 app.include_router(preflight.router, prefix="/api")
+app.include_router(trades_import.router, prefix="/api")

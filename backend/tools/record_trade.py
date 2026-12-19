@@ -5,6 +5,7 @@
   record_trade            负责取数 + 判定 + 落库，是「记一笔」的完整动作
 """
 
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -15,6 +16,10 @@ from tools.get_quote import _resolve_symbol, tf
 
 TZ = ZoneInfo("Asia/Shanghai")
 LOOKBACK = 260          # 算 MA250 至少要 250 根，留 10 根余量
+# 同一 (symbol, day) 的日K快照在批导/短时间重试时复用，避免一次导入抓上百次行情。
+# 只缓存 60 秒：盘中当日 K 线仍可能更新。
+_SNAPSHOT_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_SNAPSHOT_CACHE_TTL = 60.0
 
 Schema = {
     "type": "function",
@@ -59,6 +64,10 @@ def _num(v) -> float:
 
 def _snapshot(symbol: str, day: date) -> dict | None:
     """取 `day` 当天（含）之前的最后一根日K，并算出纪律判定要用的派生值。"""
+    cache_key = (symbol, day.isoformat())
+    cached = _SNAPSHOT_CACHE.get(cache_key)
+    if cached is not None and time.time() - cached[0] < _SNAPSHOT_CACHE_TTL:
+        return dict(cached[1])
     df = tf.klines.get(symbol, period="1d", count=LOOKBACK, as_dataframe=True)
     if df is None or df.empty:
         return None
@@ -85,7 +94,7 @@ def _snapshot(symbol: str, day: date) -> dict | None:
         ma = sum(closes[idx + 1 - n: idx + 1]) / n
         return round((close - ma) / ma * 100, 2) if ma else None
 
-    return {
+    result = {
         "trade_date": dates[idx],
         "name": str(row["name"]),
         "high": round(_num(row["high"]), 2),
@@ -94,6 +103,10 @@ def _snapshot(symbol: str, day: date) -> dict | None:
         "ma20_dev": _ma_dev(20),
         "ma250_dev": _ma_dev(250),
     }
+    if len(_SNAPSHOT_CACHE) > 512:
+        _SNAPSHOT_CACHE.clear()
+    _SNAPSHOT_CACHE[cache_key] = (time.time(), result)
+    return dict(result)
 
 
 def _estimate_position_pct(s, user_id, code, side, price, qty, holding) -> float | None:

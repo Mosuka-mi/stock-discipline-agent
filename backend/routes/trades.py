@@ -39,6 +39,7 @@ from services.monthly_narrative import (
 )
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
+from services.discipline_checkup import build_checkup
 from services.near_miss import build_near_miss
 from services.trade_audit import verify_user_chain
 from services.user_policy import (
@@ -594,6 +595,16 @@ def discipline_outcomes(
     """
     rows = load_rows(user.id, start or date(2000, 1, 1), end or date.today())
     return {"ok": True, "data": build_report(rows, min_sample=min_sample)}
+
+
+@router.get("/trades/checkup")
+def trade_checkup(
+    min_sample: int = 10,
+    user: UserRef = Depends(get_current_user),
+):
+    """全历史纪律体检：平均分、违规率、最常踩的规则、合规 vs 违纪对照。"""
+    rows = load_rows(user.id, date(2000, 1, 1), date.today())
+    return {"ok": True, "data": build_checkup(rows, min_sample=min_sample)}
 
 
 @router.get("/trades/near-miss")

@@ -214,6 +214,22 @@ export default function Sidebar({
           交易记录
         </Link>
 
+        {/* 交割单导入与体检 */}
+        <Link
+          href="/import"
+          aria-label="交割单导入与纪律体检"
+          className={`flex h-11 w-full items-center rounded-xl px-3 text-sm font-medium transition-colors ${
+            pathname === "/import"
+              ? "bg-blue-50 text-blue-600"
+              : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+          }`}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="mr-3 size-5" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+          </svg>
+          导入体检
+        </Link>
+
         {/* 周报 */}
         <Link
           href="/weekly"
