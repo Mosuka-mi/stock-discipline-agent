@@ -553,6 +553,65 @@ class TradeLog(base):
 
 
 # ---------------------------------------------------------------------------
+# 盘前预检计划：成交前先预演一遍规则，确认后才转为真正的流水。
+# 与 trade_logs 分开：计划可能被取消/过期，且评分基于计划时点的快照；
+# 成交后通过 trade_log_id 回连，对比「计划分 vs 实际分」。
+# ---------------------------------------------------------------------------
+class TradePlan(base):
+    __tablename__ = "trade_plans"
+    __table_args__ = (
+        CheckConstraint("side IN ('buy', 'sell')", name="ck_trade_plan_side"),
+        CheckConstraint(
+            "status IN ('planned', 'executed', 'cancelled')", name="ck_trade_plan_status"
+        ),
+        Index("ix_trade_plans_user_created", "user_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code = Column(String(6), nullable=False)
+    name = Column(String(50), nullable=False)
+    side = Column(String(4), nullable=False, comment="buy/sell")
+    price = Column(Numeric(10, 2), nullable=False)
+    qty = Column(Integer, nullable=False)
+    ts = Column(DateTime, nullable=False, comment="计划成交时间（本地时间 Asia/Shanghai）")
+    reason = Column(Text, nullable=True)
+    position_pct_after = Column(Numeric(6, 2), nullable=True)
+    position_auto = Column(Boolean, nullable=False, default=False, server_default="false",
+                           comment="仓位是否由持仓表估算；估算值成交时不固定")
+
+    # 预检时点的行情快照与评分（冻结，便于事后对比）
+    snapshot_date = Column(String(10), nullable=True)
+    snapshot_stale = Column(Boolean, nullable=False, default=False, server_default="false")
+    day_change = Column(Numeric(6, 2), nullable=True)
+    ma20_dev = Column(Numeric(6, 2), nullable=True)
+    ma250_dev = Column(Numeric(6, 2), nullable=True)
+    day_high = Column(Numeric(10, 2), nullable=True)
+    day_low = Column(Numeric(10, 2), nullable=True)
+    score = Column(Integer, nullable=True)
+    verdict = Column(String(12), nullable=True)
+    hits = Column(JSONB, nullable=True)
+    rule_audit = Column(JSONB, nullable=True)
+    near_misses = Column(JSONB, nullable=True)
+    notes = Column(JSONB, nullable=True)
+    ruleset_version = Column(String(16), nullable=True)
+    thresholds = Column(JSONB, nullable=True)
+    policy_version = Column(Integer, nullable=True)
+    policy_hash = Column(String(64), nullable=True)
+
+    status = Column(String(12), nullable=False, default="planned", server_default="planned")
+    pending_action_id = Column(
+        Integer, ForeignKey("pending_actions.id", ondelete="SET NULL"), nullable=True,
+        comment="转为待确认交易时的 pending_actions.id",
+    )
+    trade_log_id = Column(
+        Integer, ForeignKey("trade_logs.id", ondelete="SET NULL"), nullable=True,
+        comment="成交后关联的真实流水 id",
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    executed_at = Column(DateTime, nullable=True)
+
+
+# ---------------------------------------------------------------------------
 # 密封策略：每个用户一条不可变的阈值版本链。修改 = 插入新版本，旧版本永久保留。
 # 版本 0 是内置默认策略，不落表；policy_hash 由 trade_discipline.policy 计算。
 # ---------------------------------------------------------------------------

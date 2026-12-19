@@ -17,7 +17,7 @@ import os
 from datetime import datetime, timedelta
 
 from database import session
-from models import PendingAction
+from models import PendingAction, TradePlan
 from sqlalchemy.exc import IntegrityError
 
 WRITE_TOOLS = {"record_trade", "remember", "forget_memory"}
@@ -287,6 +287,19 @@ async def confirm(action_id: int, user_id: int) -> dict | None:
             row.status = "executed" if ok else "failed"
             row.result = result
             row.resolved_at = datetime.now()
+            # 计划 → 交易：成交成功后回填实际流水；失败则解绑，允许从计划页重试
+            plan = (
+                s.query(TradePlan)
+                .filter(TradePlan.pending_action_id == action_id, TradePlan.user_id == user_id)
+                .first()
+            )
+            if plan is not None and plan.status == "planned":
+                if ok and isinstance(result, dict) and result.get("id"):
+                    plan.status = "executed"
+                    plan.trade_log_id = result["id"]
+                    plan.executed_at = datetime.now()
+                elif not ok:
+                    plan.pending_action_id = None
             s.commit()
     return {"status": "executed" if ok else "failed", "result": result}
 
@@ -299,5 +312,12 @@ def cancel(action_id: int, user_id: int) -> dict | None:
         if row.status == "pending":
             row.status = "cancelled"
             row.resolved_at = datetime.now()
+            plan = (
+                s.query(TradePlan)
+                .filter(TradePlan.pending_action_id == action_id, TradePlan.user_id == user_id)
+                .first()
+            )
+            if plan is not None and plan.status == "planned":
+                plan.pending_action_id = None
             s.commit()
         return {"status": row.status}
