@@ -32,14 +32,19 @@ export default function Navbar({ toggleSidebar }: { toggleSidebar: () => void })
       {/* 工具胶囊 */}
       <div className="ml-1 mr-3 flex h-12 items-center gap-1 rounded-full border border-gray-200/80 bg-white px-2 shadow-sm">
         {/* 打开侧边栏 */}
-        <div onClick={toggleSidebar} className="group relative flex size-10 cursor-pointer items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="size-5">
+        <button
+          type="button"
+          aria-label="打开侧边栏"
+          onClick={toggleSidebar}
+          className="group relative flex size-10 cursor-pointer items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="size-5" aria-hidden="true">
             <path fillRule="evenodd" d="M2 3.75A.75.75 0 0 1 2.75 3h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 3.75ZM2 8a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 8Zm0 4.25a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1-.75-.75Z" clipRule="evenodd" />
           </svg>
-          <div className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-800 px-2.5 py-1 text-xs text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+          <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-800 px-2.5 py-1 text-xs text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100">
             打开侧边栏
-          </div>
-        </div>
+          </span>
+        </button>
 
         {/* 搜索 */}
         <div className="group relative flex size-10 cursor-pointer items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100">

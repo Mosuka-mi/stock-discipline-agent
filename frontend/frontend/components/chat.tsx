@@ -515,19 +515,22 @@ export default function Chat() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-          placeholder="给股票 Agent 发送消息"
+          placeholder="给交易纪律分析 Agent 发送消息"
+          aria-label="消息输入框"
           className="w-full bg-transparent px-1 py-2 text-sm outline-none placeholder:text-gray-400"
         />
         <div className="mt-1 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
         <button
+          type="button"
+          aria-pressed={deepThink}
           onClick={() => setDeepThink(!deepThink)}
           className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${deepThink
             ? "border-blue-500 bg-blue-50 text-blue-600"
             : "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
             }`}
         >
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.6} stroke="currentColor" className="size-3.5">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.6} stroke="currentColor" className="size-3.5" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
           </svg>
               深度思考
@@ -537,21 +540,25 @@ export default function Chat() {
           {/* 右侧发送 / 停止 */}
           {loading ? (
             <button
+              type="button"
+              aria-label="停止生成"
               onClick={stopGeneration}
               title="停止生成"
               className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-700 text-white hover:bg-gray-800"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-4">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-4" aria-hidden="true">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
             </button>
           ) : (
             <button
+              type="button"
+              aria-label="发送消息"
               onClick={sendMessage}
               title="发送"
               className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-blue-500 text-white hover:bg-blue-600"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-5">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-5" aria-hidden="true">
                 <path d="M3.478 2.404a.75.75 0 0 0-.926.941l2.432 7.905H13.5a.75.75 0 0 1 0 1.5H4.984l-2.432 7.905a.75.75 0 0 0 .926.94 60.519 60.519 0 0 0 18.445-8.986.75.75 0 0 0 0-1.218A60.517 60.517 0 0 0 3.478 2.404Z" />
               </svg>
             </button>
@@ -772,7 +779,7 @@ export default function Chat() {
           </div>
 
           {/* 输入区域 - 底部固定宽度 */}
-          <div className="flex shrink-0 items-center justify-center px-6 pb-6">
+          <div className="flex shrink-0 items-center justify-center px-3 pb-4 sm:px-6 sm:pb-6">
             {inputArea}
           </div>
         </>

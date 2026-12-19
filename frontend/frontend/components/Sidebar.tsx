@@ -71,14 +71,19 @@ export default function Sidebar({
             </div>
           </div>
           {/* 收起 */}
-          <div onClick={toggleSidebar} className="group relative flex size-10 cursor-pointer items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="size-5">
+          <button
+            type="button"
+            aria-label="收起侧边栏"
+            onClick={toggleSidebar}
+            className="group relative flex size-10 cursor-pointer items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="size-5" aria-hidden="true">
               <path fillRule="evenodd" d="M4.25 3a.75.75 0 0 0-1.5 0v10a.75.75 0 0 0 1.5 0V3Zm8.03 4.03a.75.75 0 0 0-1.06-1.06L9.22 7.969a.75.75 0 0 1-1.06 0L6.16 6.626a.75.75 0 1 0-1.06 1.06l2.47 2.47a.75.75 0 0 0 1.06 0l2.47-2.47a.75.75 0 0 0 1.06-1.06Z" clipRule="evenodd" />
             </svg>
-            <div className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-800 px-2.5 py-1 text-xs text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+            <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-800 px-2.5 py-1 text-xs text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100">
               收起侧边栏
-            </div>
-          </div>
+            </span>
+          </button>
         </div>
       </div>
 
