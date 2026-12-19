@@ -56,8 +56,8 @@ EVENT_TYPES = tuple(EVENT_LABELS)
 
 # 明显程序性/模板类公告不做抽取；宁可漏抽也不把噪声写进事实层
 NON_MATERIAL_TITLE_KEYWORDS = (
-    "法律意见书", "股东大会", "会议资料", "公司章程", "独立董事候选人",
-    "独立董事提名人", "征集投票权", "议事规则", "监事会决议公告",
+    "法律意见书", "股东大会", "股东会", "会议资料", "公司章程", "独立董事候选人",
+    "独立董事提名人", "征集投票权", "议事规则", "监事会决议公告", "核查意见",
 )
 
 UNIT_ALIASES: dict[str, str] = {
@@ -122,6 +122,9 @@ def normalize_period(raw) -> str | None:
     if m:
         return m.group(1)
     m = re.fullmatch(r"(20\d{2}|19\d{2})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.fullmatch(r"(20\d{2}|19\d{2})年(\d{1,2})月(\d{1,2})日?", text)
     if m:
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return None
@@ -198,21 +201,30 @@ def pct_grounded(pct: float, quote: str) -> bool:
 
 
 def period_supported(period: str, title: str, content: str) -> bool:
-    """期间是否能从标题/原文得到支持（年份 + 季度别名）。"""
-    blob = f"{title}\n{content}"
+    """期间是否能从标题/原文得到支持（年份 + 季度别名；日期兼容中文写法与空格）。"""
+    blob = compact_text(f"{title}\n{content}")
+    compact_title = compact_text(title)
     if re.fullmatch(r"(20\d{2}|19\d{2})Q[1-4]", period):
         year, quarter = period[:4], period[-2:]
         if year not in blob:
             return False
-        aliases = _QUARTER_ALIASES[quarter]
-        return any(a in title or a in content for a in aliases)
+        aliases = [compact_text(a) for a in _QUARTER_ALIASES[quarter]]
+        return any(a in compact_title or a in blob for a in aliases)
     if re.fullmatch(r"(20\d{2}|19\d{2})H1", period):
         year = period[:4]
         return year in blob and any(a in blob for a in ("半年度", "上半年", "中报", "H1"))
     if re.fullmatch(r"(20\d{2}|19\d{2})", period):
         return period in blob
-    if re.fullmatch(r"(20\d{2}|19\d{2})-\d{2}-\d{2}", period):
-        return period in blob
+    m = re.fullmatch(r"(20\d{2}|19\d{2})-(\d{2})-(\d{2})", period)
+    if m:
+        y, mo, d = m.group(1), int(m.group(2)), int(m.group(3))
+        variants = (
+            period,
+            f"{y}年{mo}月{d}日", f"{y}年{mo}月{d}",
+            f"{y}/{mo}/{d}", f"{y}.{mo}.{d}",
+            f"{y}年{mo:02d}月{d:02d}日", f"{y}-{mo}-{d}",
+        )
+        return any(compact_text(v) in blob for v in variants)
     return False
 
 
@@ -270,6 +282,17 @@ def validate_candidate(raw: dict, doc: dict) -> tuple[dict | None, list[str], li
     source_blob = compact_text(f"{doc.get('title') or ''}\n{doc.get('content') or ''}")
     if evidence and compact_text(evidence) not in source_blob:
         errors.append("evidence_quote 不是原文子串")
+    if summary:
+        # 期间标记里的季度数字（2026Q3 / Q3 / H1）不算财务数字，先剔除
+        summary_text = re.sub(r"(?:19|20)\d{2}[Qq][1-4]|[Qq][1-4]|H1", "", summary)
+        for token in _NUM_RE.findall(summary_text):
+            try:
+                num = float(token.replace(",", "").replace("+", ""))
+            except ValueError:
+                continue
+            if not number_grounded(num, source_blob):
+                errors.append(f"summary 出现原文没有的数字 {token}")
+                break
 
     event_type = normalize_event_type(raw.get("event_type"))
     period = None

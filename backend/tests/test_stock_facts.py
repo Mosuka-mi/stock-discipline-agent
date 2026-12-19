@@ -60,6 +60,12 @@ def test_number_grounding_allows_unit_conversion():
     assert number_grounded(999.9, quote) is False
     assert period_supported("2026Q3", "2026年第三季度报告", "") is True
     assert period_supported("2025Q3", "2026年第三季度报告", "") is False
+    # 公告里的日期常写中文格式：2026-11-30 要能对上「截至2026年11月30日」
+    assert period_supported("2026-11-30", "回购进展公告", "截至 2026年11月30日，公司累计回购…") is True
+    assert period_supported("2026-11-30", "回购进展公告", "截至 2026-11-30，公司累计回购…") is True
+    # 东财公告原文数字之间常带空格：2026 年 11 月 30 日
+    assert period_supported("2026-11-30", "回购进展公告", "截至 2026 年 11 月 30 日，公司累计回购…") is True
+    assert normalize_period("2026年11月30日") == "2026-11-30"
 
 
 def test_validate_candidate_accepts_grounded_fact():
@@ -100,7 +106,10 @@ def test_validate_candidate_rejects_unverifiable_claims():
     assert clean is None and any("单位" in e for e in errors)
     # 投资建议
     clean, errors, _ = validate_candidate({**base, "summary": "建议买入，目标价 2000 元"}, DOC)
-    assert clean is None and any("建议" in e for e in errors)
+    assert clean is None and any("建议" in e or "数字" in e for e in errors)
+    # summary 里出现原文没有的数字
+    clean, errors, _ = validate_candidate({**base, "summary": "2026Q3 归母净利润 168.5 亿元，同比暴增 88.8%"}, DOC)
+    assert clean is None and any("数字" in e for e in errors)
 
 
 def test_validate_candidate_drops_ungrounded_pct_with_warning():
