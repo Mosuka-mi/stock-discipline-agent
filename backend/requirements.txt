@@ -17,6 +17,7 @@ alembic==1.19.2
 # LLM 与抓取
 openai==1.109.1
 dashscope==2.1.2
+langgraph==1.3.5
 httpx==0.28.1
 beautifulsoup4==4.12.3
 lxml==6.1.2
