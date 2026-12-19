@@ -6,6 +6,7 @@ import type { Components } from "react-markdown";
 import { useConversations } from "@/components/ConversationContext";
 import { AUTH_HEADERS } from "@/lib/auth";
 import { API } from "@/lib/api";
+import { parseSseFrame, splitSseFrames } from "@/lib/sse";
 
 // 插件数组提到模块作用域：避免每次渲染新建，导致 ReactMarkdown 认为配置变了
 const REMARK_PLUGINS = [remarkGfm];
@@ -291,14 +292,8 @@ export default function Chat() {
 
       // 处理一帧（形如 "data: {...}"）
       const handleFrame = (frame: string) => {
-        const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
-        if (!dataLine) return;
-        let evt: StreamEvent;
-        try {
-          evt = JSON.parse(dataLine.slice(5).trim()) as StreamEvent;
-        } catch {
-          return; // 不认识的帧直接忽略，不能让解析错误打断流
-        }
+        const evt = parseSseFrame<StreamEvent>(frame);
+        if (!evt) return; // 不认识的帧直接忽略，不能让解析错误打断流
         if (evt.type === "delta") {
           acc += evt.content;
           // 累积到同一条 assistant 消息，而不是新增
@@ -354,16 +349,15 @@ export default function Chat() {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf("\n\n");
-        while (idx >= 0) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          handleFrame(frame);
-          idx = buffer.indexOf("\n\n");
-        }
+        const { frames, rest } = splitSseFrames(buffer);
+        buffer = rest;
+        frames.forEach(handleFrame);
       }
-      // 流结束时可能还剩最后一帧（没有以 \n\n 收尾）
-      if (buffer.trim()) handleFrame(buffer);
+      // 流结束时先冲出解码器残留字节，再处理最后一帧（没有以 \n\n 收尾）
+      buffer += decoder.decode();
+      const tail = splitSseFrames(buffer);
+      tail.frames.forEach(handleFrame);
+      if (tail.rest.trim()) handleFrame(tail.rest);
     } catch (e) {
       if ((e as Error)?.name === "AbortError") {
         // 用户主动停止：与后端 finally 的 interrupted 判定一致
