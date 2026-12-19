@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 交易纪律分析 Agent · 前端
 
-## Getting Started
+Next.js 16（App Router）+ React 19 + TypeScript + Tailwind CSS 4。
 
-First, run the development server:
+## 启动
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+环境变量（`.env.local`）：
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `NEXT_PUBLIC_API_BASE`：后端地址，默认 `http://localhost:8000/api`
+- `NEXT_PUBLIC_API_TOKEN`：后端 Bearer token，开发默认 `demo-token`
+- 线上访问口令门：`APP_PASSWORD` / `AUTH_SECRET`（在 Vercel 配置）
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 脚本
 
-## Learn More
+```bash
+npm run dev          # 开发
+npm run build        # 生产构建
+npm run typecheck    # tsc --noEmit
+npm run lint         # eslint
+npm test             # vitest run（SSE 帧切分/解析等纯函数单测）
+```
 
-To learn more about Next.js, take a look at the following resources:
+## 目录
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `app/`：页面路由 —— 对话 `/`、盘前预检 `/preflight`、交割单导入 `/import`、流水 `/trades`、复盘 `/review`、周报 `/weekly`、月报 `/monthly`、持仓 `/portfolio`、盯盘 `/watch`、记忆 `/memories`、用量观测 `/usage`、登录 `/login`
+- `components/chat.tsx`：SSE 流式解析（`lib/sse.ts`）、Markdown 渲染、工具卡片、确认卡片、停止生成与幂等重试
+- `components/preflight.tsx`：盘前预检表单、what-if 仓位滑块、计划列表与计划/实际对比
+- `components/import.tsx`：交割单 CSV 预览/导入、纪律体检报告
+- `components/trades.tsx`：流水筛选、复盘卡查看/导出
+- `components/usage.tsx`：用量聚合与请求步骤轨迹
+- `proxy.ts` / `lib/site-auth.ts`：访问口令门（HMAC 签名 HttpOnly cookie）
