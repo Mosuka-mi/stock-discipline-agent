@@ -33,7 +33,7 @@ Schema = {
                     },
                     "description": "可选：只查这些事件类型；不传查全部",
                 },
-                "limit": {"type": "integer", "description": "返回条数，默认 8，最大 20"},
+                "limit": {"type": "integer", "description": "返回条数，默认 15，最大 30"},
             },
             "required": ["code"],
         },
@@ -42,7 +42,7 @@ Schema = {
 
 
 @register_tool(Schema)
-def get_stock_facts(code: str, days: int = 30, event_types=None, limit: int = 8) -> dict:
+def get_stock_facts(code: str, days: int = 30, event_types=None, limit: int = 15) -> dict:
     from services.stock_facts import query_stock_facts
 
     try:

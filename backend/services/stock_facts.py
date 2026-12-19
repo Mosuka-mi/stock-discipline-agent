@@ -729,7 +729,7 @@ def query_stock_facts(
     *,
     days: int = 30,
     event_types: list[str] | None = None,
-    limit: int = 8,
+    limit: int = 15,
 ) -> dict:
     """主 Agent 只读查询：按股票 + 时间窗口 + 事件类型返回结构化事实。"""
     from sqlalchemy import func
@@ -741,7 +741,7 @@ def query_stock_facts(
     if code is None:
         return {"ok": False, "error": f"无法识别的股票：{raw_code!r}，请传 6 位代码或常见股票名称"}
     days = max(1, min(int(days or 30), 365))
-    limit = max(1, min(int(limit or 8), 20))
+    limit = max(1, min(int(limit or 15), 30))
     selected: list[str] = []
     if event_types:
         unknown = [e for e in event_types if e not in EVENT_LABELS]
