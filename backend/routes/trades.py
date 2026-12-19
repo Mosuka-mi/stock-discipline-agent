@@ -40,6 +40,7 @@ from services.monthly_narrative import (
 from services.reflection_memory import remember_reflection
 from services.discipline_outcomes import build_report
 from services.discipline_checkup import build_checkup
+from services.review_card import build_trade_card
 from services.near_miss import build_near_miss
 from services.trade_audit import verify_user_chain
 from services.user_policy import (
@@ -628,6 +629,40 @@ def refresh_outcomes(user: UserRef = Depends(get_current_user)):
     from services.trade_outcome import refresh_outcomes as _refresh
 
     return _refresh(user.id)
+
+
+@router.get("/trades/{trade_id}/card")
+def trade_review_card(trade_id: int, user: UserRef = Depends(get_current_user)):
+    """可验证复盘卡：命中证据 + 策略指纹 + 本笔自校验 + 整链校验状态。"""
+    with session() as s:
+        row = s.query(TradeLog).filter_by(id=trade_id, user_id=user.id).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"流水 {trade_id} 不存在")
+        chain = verify_user_chain(s, user.id)
+        self_consistent = None
+        if row.audit_seq is not None and row.prev_hash and row.record_hash:
+            from services.trade_audit import audit_payload
+            from trade_discipline.audit import record_hash
+
+            try:
+                self_consistent = record_hash(row.prev_hash, audit_payload(row)) == row.record_hash
+            except Exception:
+                self_consistent = False
+        proof = {
+            "audit_seq": row.audit_seq,
+            "prev_hash": row.prev_hash,
+            "record_hash": row.record_hash,
+            "self_consistent": self_consistent,
+            "chain_verified": bool(chain.get("verified")),
+            "checked_count": chain.get("checked_count"),
+            "first_break_at": chain.get("first_break_at"),
+            "chain_reason": chain.get("reason"),
+            "policy_version": row.policy_version,
+            "policy_hash": row.policy_hash,
+            "ruleset_version": row.ruleset_version,
+        }
+        card = build_trade_card(row.to_dict(), proof=proof)
+    return {"ok": True, "data": card}
 
 
 @router.get("/trades/{trade_id}/postmortem")
