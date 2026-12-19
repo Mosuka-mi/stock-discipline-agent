@@ -42,7 +42,10 @@ def _load_target(target_id: int) -> dict | None:
         target = s.get(WatchTarget, target_id)
         if target is None:
             return None
-        return {"id": target.id, "code": target.code, "name": target.name}
+        return {
+            "id": target.id, "code": target.code, "name": target.name,
+            "user_id": target.user_id,
+        }
 
 
 def _mark_run(target_id: int) -> None:
@@ -85,7 +88,8 @@ async def run_target_ingest(target_id: int, limit: int = DEFAULT_LIMIT) -> int |
                 errors.append(f"{doc_type} 列表失败: {type(e).__name__}: {e}")
                 continue
             total += len(items)
-            for item in items:
+            for raw_item in items:
+                item = {**raw_item, "doc_type": doc_type}
                 try:
                     counts[await _ingest_one(None, item)] += 1
                 except Exception as e:
@@ -93,6 +97,21 @@ async def run_target_ingest(target_id: int, limit: int = DEFAULT_LIMIT) -> int |
                     if len(errors) < 5:
                         errors.append(f"{item.get('url')}: {type(e).__name__}: {e}")
                 await asyncio.sleep(FETCH_DELAY_SECONDS)
+        # 公告事实抽取：独立子 Agent 并行扇出（失败只记日志，不影响抓取任务成败）
+        try:
+            from services.fact_extraction_agent import extract_pending_for_stock
+
+            summary = await extract_pending_for_stock(
+                target["code"], user_id=target.get("user_id"),
+            )
+            if summary.get("total"):
+                print(
+                    f"[watch] {target['code']} 公告事实抽取：文档 {summary['total']} 篇，"
+                    f"成功 {summary.get('extracted', 0)}，跳过 {summary.get('skipped', 0)}，"
+                    f"失败 {summary.get('failed', 0)}，事实 {summary.get('fact_count', 0)} 条"
+                )
+        except Exception as e:
+            print(f"[watch] {target['code']} 公告事实抽取异常（忽略）: {type(e).__name__}: {e}")
         await asyncio.to_thread(_set_total, job_id, total)
         await asyncio.to_thread(_finish_job, job_id, counts, "; ".join(errors) or None)
     except Exception as e:

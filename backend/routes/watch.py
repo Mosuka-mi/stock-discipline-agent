@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from auth import get_current_user
 from database import session
-from models import Document, IngestJob, WatchTarget
+from models import Document, IngestJob, StockFact, WatchTarget
 from services.watch import run_target_guarded
 
 router = APIRouter()
@@ -123,6 +123,35 @@ def target_documents(
             .all()
         )
         return {"data": [row.to_dict() for row in rows], "code": target.code}
+
+
+@router.get("/watch/targets/{target_id}/facts")
+def target_facts(
+    target_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    user=Depends(get_current_user),
+):
+    """盯盘目标的结构化事实（从公告抽取并校验），按发布时间倒序。"""
+    from services.stock_facts import EVENT_LABELS
+
+    with session() as s:
+        target = s.get(WatchTarget, target_id)
+        if target is None or target.user_id != user.id:
+            raise HTTPException(404, "盯盘目标不存在")
+        rows = (
+            s.query(StockFact)
+            .filter(StockFact.stock_code == target.code, StockFact.status == "active")
+            .order_by(StockFact.published_at.desc().nullslast(),
+                      StockFact.importance.desc(), StockFact.id.desc())
+            .limit(limit)
+            .all()
+        )
+        data = []
+        for row in rows:
+            item = row.to_dict()
+            item["event_label"] = EVENT_LABELS.get(row.event_type, row.event_type)
+            data.append(item)
+        return {"data": data, "code": target.code, "name": target.name}
 
 
 @router.get("/watch/jobs")

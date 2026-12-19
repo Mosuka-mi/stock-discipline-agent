@@ -22,6 +22,26 @@ type Doc = {
   publisher: string | null;
   published_at: string | null;
   url: string;
+  doc_type?: string | null;
+};
+
+type Fact = {
+  id: number;
+  event_type: string;
+  event_label?: string;
+  period: string | null;
+  period_basis: string | null;
+  metric: string | null;
+  value: number | null;
+  unit: string | null;
+  yoy_pct: number | null;
+  qoq_pct: number | null;
+  summary: string;
+  evidence_quote: string;
+  source_title: string | null;
+  source_url: string;
+  published_at: string | null;
+  importance: number;
 };
 
 type Job = {
@@ -61,6 +81,7 @@ export default function Watch() {
   const [targets, setTargets] = useState<Target[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [facts, setFacts] = useState<Fact[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -77,6 +98,15 @@ export default function Watch() {
     setDocs(body.data);
   }, []);
 
+  const loadFacts = useCallback(async (id: number) => {
+    try {
+      const body = await request<{ data: Fact[] }>(`/watch/targets/${id}/facts`);
+      setFacts(body.data);
+    } catch {
+      setFacts([]);   // 事实加载失败不阻断资料列表
+    }
+  }, []);
+
   const loadTargets = useCallback(async (preferId?: number) => {
     const body = await request<{ data: Target[] }>("/watch/targets");
     setTargets(body.data);
@@ -89,7 +119,7 @@ export default function Watch() {
         const list = await loadTargets();
         if (list.length > 0) {
           setActiveId(list[0].id);
-          await loadDocs(list[0].id);
+          await Promise.all([loadDocs(list[0].id), loadFacts(list[0].id)]);
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "加载失败，请确认后端已启动");
@@ -97,16 +127,20 @@ export default function Watch() {
         setLoading(false);
       }
     })();
-  }, [loadDocs, loadTargets]);
+  }, [loadDocs, loadFacts, loadTargets]);
 
   async function selectTarget(id: number) {
     setActiveId(id);
     setError("");
     try {
-      await loadDocs(id);
+      await Promise.all([loadDocs(id), loadFacts(id)]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载文档失败");
     }
+  }
+
+  async function refreshActive(id: number) {
+    await Promise.all([loadDocs(id), loadFacts(id)]);
   }
 
   async function latestJob(id: number): Promise<Job | null> {
@@ -134,7 +168,10 @@ export default function Watch() {
     } finally {
       setRunning(null);
       await loadTargets();
-      if (activeIdRef.current === id) await loadDocs(id);
+      if (activeIdRef.current === id) {
+        // 抓取任务里包含公告事实抽取；跳过/失败也要刷新一次事实列表
+        await refreshActive(id);
+      }
     }
   }
 
@@ -155,7 +192,7 @@ export default function Watch() {
       await loadTargets();
       setActiveId(created.data.id);
       await request(`/watch/targets/${created.data.id}/run`, { method: "POST" });
-      await loadDocs(created.data.id);
+      await refreshActive(created.data.id);
       void pollAfterRun(created.data.id, 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "添加失败");
@@ -193,10 +230,11 @@ export default function Watch() {
       const next = list.find((item) => item.id !== id);
       if (next) {
         setActiveId(next.id);
-        await loadDocs(next.id);
+        await refreshActive(next.id);
       } else {
         setActiveId(null);
         setDocs([]);
+        setFacts([]);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "删除失败");
@@ -211,7 +249,8 @@ export default function Watch() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">盯盘</h1>
           <p className="mt-1 text-sm text-gray-500">
-            添加股票后，后台会按设定频率抓取它的研报与公告，自动进入知识库。
+            添加股票后，后台会按设定频率抓取研报与公告，并把公告抽取成带原文引用的结构化事实；
+            主对话通过 get_stock_facts 只读查询，不把公告全文塞进上下文。
           </p>
         </div>
         <Link href="/" className="text-sm text-gray-500 hover:text-gray-900">
@@ -315,23 +354,91 @@ export default function Watch() {
         <section className="rounded-2xl border border-gray-200 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
             <h2 className="text-sm font-medium text-gray-900">
-              {active ? `${active.name} 的最新资料` : "选择左侧股票查看资料"}
+              {active ? `${active.name} 的结构化事实与资料` : "选择左侧股票查看资料"}
             </h2>
             <button
-              onClick={() => active && void loadDocs(active.id)}
+              type="button"
+              onClick={() => active && void refreshActive(active.id)}
               className="text-xs text-gray-500 hover:text-gray-900"
             >
               刷新
             </button>
           </div>
-          <div className="max-h-[620px] divide-y divide-gray-50 overflow-y-auto">
+
+          {/* 公告抽取的结构化事实（主 Agent 通过 get_stock_facts 读取） */}
+          <div className="border-b border-gray-100">
+            <div className="flex items-center justify-between bg-gray-50/60 px-5 py-2">
+              <span className="text-xs font-medium text-gray-500">公告结构化事实</span>
+              <span className="text-[11px] text-gray-400">{facts.length} 条</span>
+            </div>
+            <div className="max-h-[360px] divide-y divide-gray-50 overflow-y-auto">
+              {facts.length === 0 && (
+                <div className="px-5 py-8 text-center text-xs text-gray-400">
+                  {active
+                    ? "暂无结构化事实：抓取公告后自动抽取；程序性公告不会进入事实层。"
+                    : "—"}
+                </div>
+              )}
+              {facts.map((fact) => {
+                const pctParts: string[] = [];
+                if (fact.yoy_pct != null) pctParts.push(`同比 ${fact.yoy_pct > 0 ? "+" : ""}${fact.yoy_pct}%`);
+                if (fact.qoq_pct != null) pctParts.push(`环比 ${fact.qoq_pct > 0 ? "+" : ""}${fact.qoq_pct}%`);
+                return (
+                  <div key={fact.id} className="px-5 py-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-600">
+                        {fact.event_label ?? fact.event_type}
+                      </span>
+                      {fact.period && (
+                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                          {fact.period}{fact.period_basis ? ` · ${fact.period_basis}` : ""}
+                        </span>
+                      )}
+                      <span className="ml-auto text-[11px] text-gray-400">
+                        {formatTime(fact.published_at)}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-sm leading-5 text-gray-800">{fact.summary}</p>
+                    {(fact.metric || fact.value != null) && (
+                      <p className="mt-1 text-xs text-gray-600">
+                        {fact.metric ?? "数值"}：
+                        {fact.value != null ? `${fact.value}${fact.unit ?? ""}` : "—"}
+                        {pctParts.length > 0 ? `（${pctParts.join("，")}）` : ""}
+                      </p>
+                    )}
+                    <details className="mt-1.5 text-xs">
+                      <summary className="cursor-pointer text-gray-400">原文引用与来源</summary>
+                      <blockquote className="mt-1.5 rounded-lg bg-gray-50 px-3 py-2 text-[11px] leading-5 text-gray-600">
+                        {fact.evidence_quote}
+                      </blockquote>
+                      <a
+                        href={fact.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 block truncate text-[11px] text-blue-600 hover:underline"
+                      >
+                        {fact.source_title ?? fact.source_url}
+                      </a>
+                    </details>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 原始资料（保留用于审计与原文核验，不作为主对话默认上下文） */}
+          <div className="flex items-center justify-between bg-gray-50/60 px-5 py-2">
+            <span className="text-xs font-medium text-gray-500">原始资料（研报 / 公告原文）</span>
+            <span className="text-[11px] text-gray-400">{docs.length} 篇</span>
+          </div>
+          <div className="max-h-[360px] divide-y divide-gray-50 overflow-y-auto">
             {docs.length === 0 && (
-              <div className="px-5 py-10 text-center text-sm text-gray-400">
+              <div className="px-5 py-8 text-center text-sm text-gray-400">
                 {active ? "暂无资料，点「立即抓取」试试" : "—"}
               </div>
             )}
             {docs.map((doc) => {
-              const isNotice = doc.url.includes("/notices/");
+              const isNotice = doc.doc_type ? doc.doc_type === "notice" : doc.url.includes("/notices/");
               return (
                 <a
                   key={doc.id}

@@ -42,7 +42,17 @@
 - 行情与持仓清单 0-LLM 直连快路；写操作（`record_trade` / `remember` / `forget_memory`）必须用户确认；
 - 长期记忆、滚动摘要（数字召回闸）、pgvector + pg_trgm 混合检索、联网搜索缓存。
 
-### 5. 可观测性
+### 5. 公告结构化事实：盯盘子 Agent 与 `stock_facts`
+
+盯盘抓到公告后，不把全文塞进主对话上下文，而是由独立后台子 Agent 抽成带证据的结构化事实：
+
+- **抽取子图**：`fact_extraction_agent.py` 用 LangGraph `StateGraph + Send` 按公告并行扇出（并发上限 3），单篇失败隔离；主 Agent 与子 Agent 不共享上下文，只共享 `stock_facts` 表。
+- **证据校验**：LLM 只抽候选；代码校验 `evidence_quote` 是原文子串、数值能在引用中按单位换算对上（元/万元/亿元）、期间能在标题/原文找到、`evidence_quote` 不含买卖建议；不通过的不落库。原文引用、来源链接、公告日期全部保留。
+- **幂等与重抽**：`document_extractions` 按 `document_id + content_hash` 记账；同内容不重复调用模型，内容更新或失败才重抽，替换该文档旧事实。
+- **只读接入**：主 Agent 新增工具 `get_stock_facts(code, days, event_types, limit)`，按股票 + 时间窗口 + 事件类型返回紧凑事实（指标/数值/期间/同比环比/原文引用/来源链接）；`/watch` 页面展示结构化事实与原始资料，原文保留用于审计复核。
+- **用户记忆仍分开**：公告事实是股票实体级表，不写入用户级 `memories`；只有用户明确要求记住时才走 `remember` 确认流程。
+
+### 6. 可观测性
 
 - `llm_calls` / `tool_calls` 台账（route、phase、request_id、tokens、首字延迟、缓存命中）；
 - 前端「用量观测」页：按请求看步骤时间线（模型决策 → 工具 → 回答），按 route/phase/工具聚合 Token、延迟、失败率；quota 与熔断状态。
@@ -106,6 +116,9 @@ FastAPI (Python 3.13)
   ├─ routes/chat.py          两阶段工具循环、快路、deadline、SSE、写确认
   ├─ tools/research_stocks.py + services/research_subagent.py
   │                           LangGraph StateGraph：Send 扇出并行检索 → fan-in
+  ├─ services/fact_extraction_agent.py + stock_facts.py
+  │                           LangGraph Send 并行抽取公告事实 → 证据校验 → stock_facts
+  ├─ tools/get_stock_facts.py 主 Agent 只读查询结构化事实（与子 Agent 不共享上下文）
   ├─ routes/preflight.py + services/preflight.py   纯函数预检 / 交易计划
   ├─ routes/trades_import.py + services/statement_import.py  CSV 解析与批量导入
   ├─ services/review_card.py  复盘卡 + 审计链证明

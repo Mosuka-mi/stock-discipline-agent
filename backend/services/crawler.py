@@ -93,6 +93,11 @@ def _persist(source_id: int, item: dict, content: str, chunks: list[str], vector
     with session() as s:
         doc = s.query(Document).filter(Document.url_hash == url_hash).one_or_none()
         if doc and doc.status == "active" and doc.content_hash == content_hash:
+            # 历史文档（本功能上线前抓的）没有 doc_type：内容没变也要补上，
+            # 否则公告事实抽取会一直把旧公告当「非公告」跳过
+            if item.get("doc_type") and doc.doc_type != item.get("doc_type"):
+                doc.doc_type = item.get("doc_type")
+                s.commit()
             return "skipped"
         action = "updated" if doc else "created"
         if doc is None:
@@ -103,6 +108,8 @@ def _persist(source_id: int, item: dict, content: str, chunks: list[str], vector
         doc.publisher = item.get("publisher")
         doc.stock_name = item.get("stock_name")
         doc.stock_code = item.get("stock_code")
+        if item.get("doc_type"):
+            doc.doc_type = item.get("doc_type")
         doc.published_at = item.get("published_at")
         doc.content = content
         doc.content_hash = content_hash

@@ -171,7 +171,7 @@ class LlmCall(base):
     __table_args__ = (
         CheckConstraint(
             "phase IN ('tool', 'answer', 'summary', 'fast_path', "
-            "'postmortem', 'weekly', 'monthly', 'conflict', 'embedding')",
+            "'postmortem', 'weekly', 'monthly', 'conflict', 'embedding', 'fact_extract')",
             name="ck_llm_call_phase",
         ),
         Index("ix_llm_calls_user_created", "user_id", "created_at"),
@@ -190,7 +190,7 @@ class LlmCall(base):
         nullable=True,
         index=True,
     )
-    phase = Column(String(12), nullable=False, comment="tool/answer/summary/fast_path/postmortem/weekly/monthly/conflict/embedding")
+    phase = Column(String(12), nullable=False, comment="tool/answer/summary/fast_path/postmortem/weekly/monthly/conflict/embedding/fact_extract")
     route = Column(String(30), nullable=True, comment="quote_direct / agent / postmortem / weekly / monthly / memory_conflict / embedding")
     request_id = Column(String(64), nullable=True, comment="一次请求的追踪 id")
     model = Column(String(50), nullable=False)
@@ -268,6 +268,7 @@ class Document(base):
     publisher = Column(String(120), nullable=True, comment="机构/媒体名称")
     stock_name = Column(String(50), nullable=True, comment="关联股票名，可空")
     stock_code = Column(String(6), nullable=True, index=True, comment="关联股票代码，盯盘按代码检索用")
+    doc_type = Column(String(12), nullable=True, comment="report=研报，notice=公告；历史行可能为空")
     published_at = Column(DateTime, nullable=True)
     content = Column(Text, nullable=False, comment="清洗后的正文")
     content_hash = Column(String(64), nullable=False, comment="正文 sha256，用于判断是否需要重建切片")
@@ -286,6 +287,7 @@ class Document(base):
             "publisher": self.publisher,
             "stock_name": self.stock_name,
             "stock_code": self.stock_code,
+            "doc_type": self.doc_type,
             "published_at": self.published_at,
             "char_count": self.char_count,
             "status": self.status,
@@ -294,6 +296,95 @@ class Document(base):
         if with_content:
             data["content"] = self.content
         return data
+
+
+# ---------------------------------------------------------------------------
+# 公告事实层：从公告原文抽取、经代码校验的结构化事实。
+# 与 memories（用户级长期记忆）分开：事实是股票实体级、按期间/指标累积，
+# 带原文引用与来源链接，供主 Agent 的 get_stock_facts 只读查询。
+# ---------------------------------------------------------------------------
+class StockFact(base):
+    __tablename__ = "stock_facts"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'superseded')", name="ck_stock_fact_status"),
+        UniqueConstraint("document_id", "fact_key", name="uq_stock_fact_doc_key"),
+        Index("ix_stock_facts_code_published", "stock_code", "published_at"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    stock_code = Column(String(6), nullable=False, index=True)
+    stock_name = Column(String(50), nullable=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    fact_key = Column(String(64), nullable=False, comment="同一公告内事实去重键")
+    event_type = Column(String(32), nullable=False, comment="earnings/guidance/buyback/holder_change/...")
+    period = Column(String(32), nullable=True, comment="2026Q3 / 2026H1 / 2026-12-01 等")
+    period_basis = Column(String(16), nullable=True, comment="单季 / 累计 / 时点")
+    metric = Column(String(64), nullable=True, comment="归母净利润 / 营业收入 / 回购金额 ...")
+    value = Column(Numeric(18, 4), nullable=True)
+    unit = Column(String(16), nullable=True, comment="亿元 / 万元 / % / 元/股 ...")
+    yoy_pct = Column(Numeric(10, 2), nullable=True)
+    qoq_pct = Column(Numeric(10, 2), nullable=True)
+    summary = Column(Text, nullable=False, comment="一句事实描述，不含投资建议")
+    evidence_quote = Column(Text, nullable=False, comment="原文逐字引用，已通过子串校验")
+    importance = Column(SmallInteger, nullable=False, default=50, server_default="50")
+    source_url = Column(Text, nullable=False)
+    source_title = Column(Text, nullable=True)
+    published_at = Column(DateTime, nullable=True)
+    extractor_version = Column(String(16), nullable=False, default="v1")
+    status = Column(String(12), nullable=False, default="active", server_default="active")
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+    def to_dict(self):
+        def _f(v):
+            return float(v) if v is not None else None
+
+        return {
+            "id": self.id,
+            "stock_code": self.stock_code,
+            "stock_name": self.stock_name,
+            "document_id": self.document_id,
+            "event_type": self.event_type,
+            "period": self.period,
+            "period_basis": self.period_basis,
+            "metric": self.metric,
+            "value": _f(self.value),
+            "unit": self.unit,
+            "yoy_pct": _f(self.yoy_pct),
+            "qoq_pct": _f(self.qoq_pct),
+            "summary": self.summary,
+            "evidence_quote": self.evidence_quote,
+            "importance": self.importance,
+            "source_url": self.source_url,
+            "source_title": self.source_title,
+            "published_at": self.published_at,
+            "extractor_version": self.extractor_version,
+            "status": self.status,
+            "created_at": self.created_at,
+        }
+
+
+class DocumentExtraction(base):
+    """公告抽取账本：同一文档 + 同一内容哈希只抽取一次；失败可重试。"""
+    __tablename__ = "document_extractions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('extracted', 'skipped', 'failed')",
+            name="ck_document_extraction_status",
+        ),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    content_hash = Column(String(64), nullable=False)
+    status = Column(String(12), nullable=False)
+    fact_count = Column(Integer, nullable=False, default=0, server_default="0")
+    error = Column(Text, nullable=True)
+    extractor_version = Column(String(16), nullable=False, default="v1")
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
 
 
 class Chunk(base):
