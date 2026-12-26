@@ -23,8 +23,48 @@ from services.memory_archive import archive_stale_memories, memory_archive_loop
 from services.watch import watch_loop
 
 
+def ensure_default_source():
+    """内置一个可用的研报源，避免部署后知识库是空的"""
+    with session() as s:
+        if s.query(Source).filter(Source.name == "东方财富研报").one_or_none() is None:
+            s.add(Source(
+                name="东方财富研报",
+                kind="eastmoney_report",
+                list_url="https://reportapi.eastmoney.com/report/list",
+                config={"q_type": 0},
+                interval_minutes=360,
+            ))
+            s.commit()
+
+
+def cleanup_zombie_messages() -> int:
+    """将上次异常退出遗留的 streaming 僵尸消息标记为 failed。"""
+    with session() as s:
+        zombies = s.query(Message).filter(Message.status == "streaming").all()
+        for zombie in zombies:
+            zombie.status = "failed"
+        if zombies:
+            s.commit()
+            print(f"[startup] 清扫僵尸消息 {len(zombies)} 条 → failed")
+        return len(zombies)
+
+
+def bootstrap_db() -> None:
+    """启动期数据库初始化：只在 lifespan 内执行，避免 import 期连库导致进程崩溃。"""
+    # 默认用户必须早于任何请求存在：否则首次鉴权会 401
+    ensure_default_user()
+    ensure_default_source()
+    cleanup_zombie_messages()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 数据库初始化失败不阻塞进程启动，让 /api/health 明确返回 503 degraded 便于探针感知
+    try:
+        await asyncio.to_thread(bootstrap_db)
+    except Exception as exc:
+        print(f"[startup] 数据库初始化失败（将由 /api/health 报告异常）: {type(exc).__name__}: {exc}")
+
     # 外部 MCP 工具：连不上就跳过，不阻塞启动
     await mcp_bridge.start()
     # 盯盘调度：进程内后台循环，随服务启停；serverless 部署必须关掉（WATCH_ENABLED=0）
@@ -54,34 +94,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-
-# 默认用户必须早于任何请求存在：否则首次鉴权会 401
-ensure_default_user()
-
-
-def ensure_default_source():
-    """内置一个可用的研报源，避免部署后知识库是空的"""
-    with session() as s:
-        if s.query(Source).filter(Source.name == "东方财富研报").one_or_none() is None:
-            s.add(Source(
-                name="东方财富研报",
-                kind="eastmoney_report",
-                list_url="https://reportapi.eastmoney.com/report/list",
-                config={"q_type": 0},
-                interval_minutes=360,
-            ))
-            s.commit()
-
-
-ensure_default_source()
-
-with session() as s:
-    zombies = s.query(Message).filter(Message.status == "streaming").all()
-    for zombie in zombies:
-        zombie.status = "failed"
-    if zombies:
-        s.commit()
-        print(f"[startup] 清扫僵尸消息 {len(zombies)} 条 → failed")
 
 # P4：生产环境只放开前端域名，逗号分隔可配多个
 origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
