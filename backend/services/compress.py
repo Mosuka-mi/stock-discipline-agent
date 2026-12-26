@@ -124,22 +124,22 @@ _client = None
 def _get_client():
     global _client
     if _client is None:
-        from openai import AsyncOpenAI
+        from services.llm_config import create_chat_client
 
-        _client = AsyncOpenAI(
-            api_key=os.getenv("Qwen_API_KEY"),
-            base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-            max_retries=0,
-        )
+        _client = create_chat_client(max_retries=0)
+    if _client is None:
+        raise RuntimeError("LLM 未配置，跳过滚动摘要")
     return _client
 
 
 async def complete(prompt: str) -> tuple[str, object | None, int]:
     """一次非流式摘要调用。返回 (文本, usage, 耗时毫秒)。异常抛给调用方决定怎么降级。"""
+    from services.llm_config import chat_model
+
     started = time.perf_counter()
     resp = await asyncio.wait_for(
         _get_client().chat.completions.create(
-            model=os.getenv("MODEL"),
+            model=chat_model(),
             messages=[{"role": "user", "content": prompt}],
             temperature=0,
         ),

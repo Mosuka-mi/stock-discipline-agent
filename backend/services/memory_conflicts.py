@@ -44,12 +44,11 @@ _client = None
 def _get_client():
     global _client
     if _client is None:
-        from openai import AsyncOpenAI
+        from services.llm_config import create_chat_client
 
-        _client = AsyncOpenAI(
-            api_key=os.getenv("Qwen_API_KEY"),
-            base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-        )
+        _client = create_chat_client()
+    if _client is None:
+        raise RuntimeError("LLM 未配置，跳过记忆冲突判定")
     return _client
 
 
@@ -147,7 +146,9 @@ def _recent_candidates(user_id: int, category: str | None = None,
 
 
 async def _ask_model(prompt: str, user_id: int | None = None) -> str:
-    resolved_model = os.getenv("MODEL")
+    from services.llm_config import chat_model
+
+    resolved_model = chat_model()
     started = time.perf_counter()
     resp = await asyncio.wait_for(
         _get_client().chat.completions.create(

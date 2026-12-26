@@ -315,8 +315,10 @@ async def generate_weekly_narrative(
     user_id: int | None = None,
 ) -> dict[str, Any]:
     """调模型；校验失败重试一次，仍失败或调用异常则降级为确定性文案。"""
+    from services.llm_config import chat_model
+
     messages = build_messages(report, trades, prev_report)
-    resolved_model = model or os.getenv("MODEL")
+    resolved_model = model or chat_model()
     last_error: Exception | None = None
     raw = ""
 
@@ -344,7 +346,7 @@ async def generate_weekly_narrative(
                 "narrative": narrative,
                 "raw": raw,
                 "messages": messages,
-                "model": model or os.getenv("MODEL"),
+                "model": resolved_model,
                 "fallback": False,
                 "fallback_reason": None,
             }
@@ -362,7 +364,7 @@ async def generate_weekly_narrative(
         "narrative": fallback_narrative(report, trades, prev_report),
         "raw": raw,
         "messages": messages,
-        "model": model or os.getenv("MODEL"),
+        "model": resolved_model,
         "fallback": True,
         "fallback_reason": str(last_error) if last_error else "unknown",
     }

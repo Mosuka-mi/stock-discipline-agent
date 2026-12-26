@@ -394,10 +394,11 @@ def build_extraction_messages(doc: dict) -> list[dict]:
 
 async def _call_llm(messages: list[dict], *, model: str | None = None, user_id: int | None = None) -> str:
     """调用模型做抽取（独立函数便于单测替换）。"""
+    from services.llm_config import chat_model
     from services.llm_usage import record_usage_async
     from services.narrative_common import get_client
 
-    resolved_model = model or os.getenv("FACT_EXTRACT_MODEL") or os.getenv("MODEL") or "unknown"
+    resolved_model = model or os.getenv("FACT_EXTRACT_MODEL") or chat_model()
     started = time.perf_counter()
     resp = await asyncio.wait_for(
         get_client().chat.completions.create(

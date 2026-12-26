@@ -1,39 +1,36 @@
-"""Embedding 客户端：文本 → 1024 维向量（text-embedding-v4）。
+"""Embedding 客户端：文本 → 1024 维向量（默认 text-embedding-v4，兼容任意 OpenAI 协议网关）。
 
 职责单一：只做向量化，不碰数据库与记忆业务。
 失败直接抛异常，降级策略（写入留 NULL / 召回退回全量）由调用方决定。
 """
 import asyncio
-import os
 import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-from openai import AsyncOpenAI
+
+from services.llm_config import (
+    create_embedding_client,
+    embedding_model as _resolve_embedding_model,
+)
 
 # 独立运行时也能拿到环境变量（main.py 已加载过则重复加载无副作用）
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # 模型可换（不同网关的 embedding 别名不同），但必须输出 1024 维，与库里的 Vector(1024) 对齐
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen3.7-text-embedding-flash")
+EMBEDDING_MODEL = _resolve_embedding_model()
 EMBEDDING_DIM = 1024
-    
 
-def _embedding_base_url() -> str:
-    # OpenAI SDK 调用 embeddings 时自己会拼 /embeddings；
-    # .env 里的地址若已带该尾巴，必须剥掉，否则会请求成 .../embeddings/embeddings → 404
-    base = (os.getenv("Qwen_EMBEDDING_BASE_URL") or "").rstrip("/")
-    if base.endswith("/embeddings"):
-        base = base[: -len("/embeddings")]
-    return base
+_client = None
 
 
-# embedding 网关可能与聊天网关不是同一把 key（例如 workspace MaaS 与 token-plan 分开），
-# 支持 Qwen_EMBEDDING_API_KEY 单独配置；不填则复用聊天 key。
-_client = AsyncOpenAI(
-    api_key=os.getenv("Qwen_EMBEDDING_API_KEY") or os.getenv("Qwen_API_KEY"),
-    base_url=_embedding_base_url(),
-)
+def _get_client():
+    global _client
+    if _client is None:
+        _client = create_embedding_client()
+    if _client is None:
+        raise RuntimeError("Embedding 未配置（请设置 EMBEDDING_API_KEY 或 LLM_API_KEY）")
+    return _client
 
 
 async def embed(text: str) -> list[float]:
@@ -42,8 +39,9 @@ async def embed(text: str) -> list[float]:
     if not text:
         raise ValueError("embed 输入不能为空")
 
+    client = _get_client()
     started = time.perf_counter()
-    resp = await _client.embeddings.create(
+    resp = await client.embeddings.create(
         model=EMBEDDING_MODEL,
         input=text,
         timeout=15,
@@ -73,12 +71,16 @@ async def embed_batch(texts: list[str], batch_size: int = 10) -> list[list[float
     检索只依赖非空向量，因此单条失败不应拖垮整篇文档的入库。
     """
     out: list[list[float] | None] = [None] * len(texts)
+    try:
+        client = _get_client()
+    except Exception:
+        return out
     for start in range(0, len(texts), batch_size):
         indexes = [i for i in range(start, min(start + batch_size, len(texts))) if texts[i].strip()]
         if not indexes:
             continue
         try:
-            resp = await _client.embeddings.create(
+            resp = await client.embeddings.create(
                 model=EMBEDDING_MODEL,
                 input=[texts[i] for i in indexes],
                 timeout=60,

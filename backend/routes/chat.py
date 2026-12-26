@@ -12,7 +12,6 @@ import os
 import time
 from types import SimpleNamespace
 from sqlalchemy.exc import IntegrityError
-from openai import AsyncOpenAI
 import tools
 from auth import get_current_user, UserRef, current_user_id
 from database import session
@@ -22,6 +21,7 @@ from services import actions, circuit, compress, history, quota
 from services.chat_router import (
     QuoteRoute, render_holdings_answer, render_quote_answer, route_holdings, route_quote,
 )
+from services.llm_config import chat_model, create_chat_client, is_llm_configured
 from services.llm_usage import record_usage, record_usage_async, usage_dict
 from services.memory_rank import category_label, score_memory
 from services.memory_outcome import load_outcome_factors
@@ -45,17 +45,20 @@ print(f"[chat] 超时配置: LLM connect={LLM_CONNECT_TIMEOUT:g}s read={LLM_READ
       f"retries={LLM_MAX_RETRIES} tool={TOOL_TIMEOUT:g}s")
 print(f"[chat] 行情直连: {'on' if QUOTE_FAST_PATH_ENABLED else 'off'}")
 
-client = AsyncOpenAI(
-        api_key=os.getenv("Qwen_API_KEY"),
-        base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-        # connect=建连超时；read=流式相邻 chunk 的最大间隔（不是总时长）
-        timeout=httpx.Timeout(
-            LLM_READ_TIMEOUT, connect=LLM_CONNECT_TIMEOUT, write=30.0, pool=10.0
-        ),
-        max_retries=LLM_MAX_RETRIES,   # SDK 对 429/5xx/连接错误自动退避重试
-    )
+_llm_timeout = httpx.Timeout(
+    LLM_READ_TIMEOUT, connect=LLM_CONNECT_TIMEOUT, write=30.0, pool=10.0
+)
+client = create_chat_client(timeout=_llm_timeout, max_retries=LLM_MAX_RETRIES)
 
-MODEL = os.getenv("MODEL")
+
+def _get_llm_client():
+    global client
+    if client is None:
+        client = create_chat_client(timeout=_llm_timeout, max_retries=LLM_MAX_RETRIES)
+    return client
+
+
+MODEL = chat_model()
 MAX_TOOL_ROUNDS = 5  # 工具调用循环上限，防止死循环
 CHECKPOINT_CHARS = 100 # 边流边存窗口：每攒够 100 字符落一次库（生产可按模型速度调大）
 _WEEKDAYS = "一二三四五六日"
@@ -899,6 +902,39 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
                 )
 
+    # Zero-LLM 模式：未配置模型 API Key 时，纯确定性直连快路（行情/持仓）照常工作，
+    # 需要模型的自由对话返回清晰提示并标 failed（不污染后续历史）。
+    llm_client = _get_llm_client()
+    if llm_client is None or not is_llm_configured():
+        guide = (
+            "当前运行在 **Zero-LLM 模式**（未配置 `LLM_API_KEY` / `OPENAI_API_KEY`）。\n\n"
+            "你无需模型 Key 即可直接体验以下核心功能：\n"
+            "- **盘前预检**（`/preflight`）：拖动仓位滑块实时反事实推演纪律分数\n"
+            "- **交割单导入与体检**（`/import`）：上传券商 CSV 或使用仓库内 `examples/sample_trades.csv`\n"
+            "- **交易流水、复盘卡与审计链**（`/trades`、`/review`）\n"
+            "- **零模型直连查询**：在对话框直接问单只股票行情（如“查一下 600519 行情”）或“查看我的持仓”\n\n"
+            "如需启用完整 Agent 对话与多股并行研究，请在环境变量中配置任意 OpenAI 兼容的 "
+            "`LLM_API_KEY`、`LLM_BASE_URL` 和 `LLM_MODEL` 后重启后端。"
+        )
+
+        async def _zero_llm_gen():
+            if conversation_id and placeholder_id:
+                with session() as s:
+                    m = s.get(Message, placeholder_id)
+                    if m:
+                        m.content = guide
+                        m.status = "failed"
+                        m.latency_ms = int((time.perf_counter() - request_started) * 1000)
+                        s.commit()
+            yield _sse({"type": "delta", "content": guide})
+            yield _sse({"type": "done", "status": "failed"})
+
+        return StreamingResponse(
+            _zero_llm_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     # 视图组装：历史一律从库里重建（失败/中断的答复在一处过滤）→ 滚动压缩只动喂模型的视图。
     # 本轮问题不进 db_history，最后显式追加——两种路径下它都是"游标之外"的最后一条。
     db_history = await asyncio.to_thread(
@@ -1008,7 +1044,7 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
                     force_finish = False   # 每轮重置：只有本轮检测到连续重复才提前收尾
                     _trim_context_budget(messages)
                     llm_started = time.perf_counter()
-                    llm_task = asyncio.create_task(client.chat.completions.create(
+                    llm_task = asyncio.create_task(llm_client.chat.completions.create(
                         model=MODEL,
                         messages=messages,
                         tools=_chat_tool_schemas(),
@@ -1231,7 +1267,7 @@ async def chat(payload: dict, user: UserRef = Depends(get_current_user)):
                 # tool_choice="none"：这一阶段只负责输出文本。否则模型可能再次返回
                 # tool_calls（拿到持仓后又想查行情），而流式分支只读 content → 空回答
                 _trim_context_budget(messages)
-                stream = await client.chat.completions.create(
+                stream = await llm_client.chat.completions.create(
                     model=MODEL,
                     messages=messages,
                     tools=_chat_tool_schemas(),

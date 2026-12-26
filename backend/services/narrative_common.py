@@ -121,10 +121,9 @@ _client = None
 def get_client():
     global _client
     if _client is None:
-        from openai import AsyncOpenAI
+        from services.llm_config import create_chat_client
 
-        _client = AsyncOpenAI(
-            api_key=os.getenv("Qwen_API_KEY"),
-            base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-        )
+        _client = create_chat_client()
+    if _client is None:
+        raise RuntimeError("LLM 未配置（请设置 LLM_API_KEY 或 OPENAI_API_KEY）")
     return _client

@@ -719,7 +719,8 @@ async def create_postmortem(trade_id: int, user: UserRef = Depends(get_current_u
             s.add(row)
         row.evaluation = result["evaluation"]
         row.raw = result["raw"]
-        row.model = os.getenv("MODEL")
+        from services.llm_config import chat_model
+        row.model = chat_model()
         row.prompt_hash = prompt_hash
         row.data_as_of = _ts(trade["ts"])
         row.created_at = datetime.now()

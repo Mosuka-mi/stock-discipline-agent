@@ -320,12 +320,11 @@ _client = None
 def _get_client():
     global _client
     if _client is None:
-        from openai import AsyncOpenAI
+        from services.llm_config import create_chat_client
 
-        _client = AsyncOpenAI(
-            api_key=os.getenv("Qwen_API_KEY"),
-            base_url=os.getenv("Qwen_CHAT_BASE_URL"),
-        )
+        _client = create_chat_client()
+    if _client is None:
+        raise RuntimeError("LLM 未配置（请设置 LLM_API_KEY 或 OPENAI_API_KEY）")
     return _client
 
 
@@ -342,6 +341,8 @@ async def evaluate_postmortem(
     user_id: int | None = None,
 ) -> dict:
     """调一次模型并校验输出。不写库；调用方自行决定存哪里。"""
+    from services.llm_config import chat_model
+
     messages = build_messages(
         trade,
         review_text=review_text,
@@ -352,7 +353,7 @@ async def evaluate_postmortem(
         portfolio=portfolio,
     )
 
-    resolved_model = model or os.getenv("MODEL")
+    resolved_model = model or chat_model()
     started = time.perf_counter()
     resp = await _get_client().chat.completions.create(
         model=resolved_model,

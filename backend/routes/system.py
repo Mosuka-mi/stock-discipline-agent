@@ -13,6 +13,7 @@ from auth import UserRef, get_current_user
 from database import session
 from models import Conversation, LlmCall, ToolCall
 from services import circuit, quota
+from services.llm_config import is_embedding_configured, is_llm_configured, search_provider
 from services.usage_trace import build_traces
 
 router = APIRouter()
@@ -20,13 +21,18 @@ router = APIRouter()
 
 @router.get("/health")
 def health():
-    """托管平台的存活/就绪探针：不鉴权，只报告进程与数据库是否可用。"""
+    """托管平台的存活/就绪探针：不鉴权，只报告进程、数据库与能力配置状态。"""
+    capabilities = {
+        "llm_configured": is_llm_configured(),
+        "embedding_configured": is_embedding_configured(),
+        "search_provider": search_provider(),
+    }
     try:
         with session() as s:
             s.execute(text("select 1"))
-        return {"ok": True, "db": True}
+        return {"ok": True, "db": True, **capabilities}
     except Exception:
-        return JSONResponse(status_code=503, content={"ok": False, "db": False})
+        return JSONResponse(status_code=503, content={"ok": False, "db": False, **capabilities})
 
 
 @router.get("/system/limits")
