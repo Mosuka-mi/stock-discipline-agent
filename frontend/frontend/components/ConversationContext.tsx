@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { AUTH_HEADERS } from "@/lib/auth";
 import { API } from "@/lib/api";
 
@@ -18,11 +19,12 @@ type ConversationCtx = {
 const Ctx = createContext<ConversationCtx | null>(null);
 
 export function ConversationProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [chatId, setChatId] = useState<number | null>(null);
   const [chatTitle, setChatTitle] = useState("新对话");
 
-  // 刷新会话列表（两个页面打开都会拉一次，保证侧边栏有数据）
+  // 刷新会话列表（公开演示页与登录页跳过，避免游客产生无意义请求）
   const refreshChats = async () => {
     const r = await fetch(`${API}/conversations`, {
       headers: { ...AUTH_HEADERS },
@@ -32,8 +34,10 @@ export function ConversationProvider({ children }: { children: React.ReactNode }
   };
 
   useEffect(() => {
+    if (pathname === "/demo" || pathname === "/login") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     refreshChats().catch((e) => console.error("加载会话列表失败", e));
-  }, []);
+  }, [pathname]);
 
   // 新建对话：只重置选中状态，不立即建会话（避免产生空会话）
   const handleNewChat = () => {

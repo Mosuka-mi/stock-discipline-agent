@@ -18,6 +18,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // 放行静态资源、登录页与登录接口，其余全部要求口令
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|login|api/login).*)"],
+  // 放行静态资源、登录页、免密互动演示页与示例交割单，其余私有工作台路由要求口令
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|login|demo|sample_trades\\.csv|api/login).*)"],
 };

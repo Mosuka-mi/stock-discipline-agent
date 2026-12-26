@@ -148,6 +148,21 @@ export default function ImportTrades() {
     }
   };
 
+  const handleLoadSample = async () => {
+    setError("");
+    setPreview(null);
+    setCommit(null);
+    try {
+      const res = await fetch("/sample_trades.csv");
+      if (!res.ok) throw new Error("fetch failed");
+      const text = await res.text();
+      setFileName("sample_trades.csv（9 笔真实历史行情示例）");
+      setCsvText(text);
+    } catch {
+      setError("加载示例交割单失败，请稍后重试");
+    }
+  };
+
   const handlePreview = async () => {
     if (!csvText.trim()) {
       setError("请先选择 CSV 文件或粘贴交割单文本");
@@ -237,6 +252,20 @@ export default function ImportTrades() {
               >
                 选择 CSV 文件
               </button>
+              <button
+                type="button"
+                onClick={() => void handleLoadSample()}
+                className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100/70"
+              >
+                一键载入示例交割单
+              </button>
+              <a
+                href="/sample_trades.csv"
+                download="sample_trades.csv"
+                className="rounded-xl border border-gray-200 px-3 py-2 text-xs font-medium text-gray-500 hover:bg-gray-50 hover:text-gray-700"
+              >
+                下载示例 CSV
+              </a>
               <span className="truncate text-xs text-gray-400">{fileName || "未选择文件（也可直接粘贴文本）"}</span>
             </div>
             <label className="mt-3 block">
