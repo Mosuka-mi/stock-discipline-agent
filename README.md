@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/LangGraph-Send%20Subgraphs-1C3C3C" alt="LangGraph" />
   <img src="https://img.shields.io/badge/MCP-trade--discipline-059669" alt="MCP" />
-  <img src="https://img.shields.io/badge/Tests-399%20backend%20%2B%20223%20rules-16a34a" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-404%20backend%20%2B%20223%20rules-16a34a" alt="Tests" />
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
   </a>
@@ -105,14 +105,14 @@ flowchart TB
 
 ## 离线评测与工程验证（透明口径，不夸大）
 
-> 所有检索参数均在独立调参集迭代，**对外只汇报从未参与调参的 31 条留出集（Holdout）**，并用两者差值量化过拟合。
+> 完整评测方法、过拟合校准、并发幂等基准与复现命令见 **[docs/EVALUATION.md](docs/EVALUATION.md)**。所有检索参数均在独立调参集迭代，**对外只汇报从未参与调参的 31 条留出集（Holdout）**。
 
 | 评测维度 | 测试集 / 范围 | 关键指标 | 备注与已知边界 |
 |---|---|---|---|
 | **RAG 混合检索（留出集）** | `rag_cases_holdout.json`（31 条） | **Recall@1 84.0%** · **Recall@5 100%** · **MRR 0.900** · **P95 215ms** | 负例通过率 **83.3%**（无股票实体的跨行业主题仍可能误召回，已知未拿留出集调参） |
 | **端到端对话回归** | `evals/cases.json`（26 条真实 `/api/chat`） | **26 / 26 通过** | 断言回答中所有数字必须与本轮工具返回值一致（防编造），不硬编码行情 |
 | **滚动摘要保真度** | `evals/run_compress_eval.py` | 数字召回闸 ≥ 0.8 | 不达标时携带缺失数字清单自动重试一次取较优 |
-| **自动化单测与 CI** | GitHub Actions (`push` / `PR`) | **后端 399 passed** · **规则库 223+ passed** · **前端 typecheck / lint / vitest / build** | 零外部网络/模型依赖，确保重构安全 |
+| **自动化单测与 CI** | GitHub Actions (`push` / `PR`) | **后端 404 passed** · **规则库 223+ passed** · **前端 typecheck / lint / vitest / build** | 零外部网络/模型依赖，确保重构安全 |
 
 ---
 

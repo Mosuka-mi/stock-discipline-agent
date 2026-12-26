@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/LangGraph-Send%20Subgraphs-1C3C3C" alt="LangGraph" />
   <img src="https://img.shields.io/badge/MCP-trade--discipline-059669" alt="MCP" />
-  <img src="https://img.shields.io/badge/Tests-399%20backend%20%2B%20223%20rules-16a34a" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-404%20backend%20%2B%20223%20rules-16a34a" alt="Tests" />
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
   </a>
@@ -104,14 +104,14 @@ In financial postmortems, **LLMs drift and rationalize impulsive trades**. Extra
 
 ## Offline Evaluations & Benchmarks
 
-> Retrieval tuning is strictly separated from evaluation. Publicly reported RAG numbers come exclusively from the **31-case holdout set** never used for tuning.
+> Full methodology, overfitting analysis, concurrency/idempotency benchmarks, and reproducible commands are documented in **[docs/EVALUATION.md](docs/EVALUATION.md)**. Retrieval tuning is strictly separated from evaluation; publicly reported RAG numbers come exclusively from the **31-case holdout set**.
 
 | Benchmark | Suite | Metrics | Notes & Honest Limits |
 |---|---|---|---|
 | **Hybrid RAG (Holdout)** | `rag_cases_holdout.json` (31 cases) | **Recall@1 84.0%** · **Recall@5 100%** · **MRR 0.900** · **P95 215ms** | `neg_pass = 83.3%` (cross-sector queries without a stock entity can still false-match; deliberately not tuned on holdout) |
 | **End-to-End Agent Eval** | `evals/cases.json` (26 live `/api/chat` cases) | **26 / 26 passed** | Asserts numbers in answers trace back to current-turn tool outputs (zero hardcoded prices) |
 | **Summary Compression Gate** | `evals/run_compress_eval.py` | Numeric recall ≥ 0.8 | Automatically retries once with missing-number list if below threshold |
-| **Automated CI Tests** | GitHub Actions (`push` / `PR`) | **399 backend tests** · **223+ rule-engine tests** · **frontend typecheck/lint/vitest/build** | Zero external network or LLM keys required |
+| **Automated CI Tests** | GitHub Actions (`push` / `PR`) | **404 backend tests** · **223+ rule-engine tests** · **frontend typecheck/lint/vitest/build** | Zero external network or LLM keys required |
 
 ---
 
