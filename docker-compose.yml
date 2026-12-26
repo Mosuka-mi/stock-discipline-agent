@@ -1,0 +1,89 @@
+# 一键启动全栈（PostgreSQL 18 + pgvector + FastAPI 后端 + Next.js 前端）
+#
+# 零配置体验（Zero-LLM 模式，无需 API Key 即可体验盘前预检 / 交割单导入 / 复盘卡 / 审计链）：
+#   docker compose up --build
+#
+# 启用完整 Agent 对话（任意 OpenAI 兼容模型，在根目录创建 .env 或直接传环境变量）：
+#   LLM_API_KEY=sk-xxx LLM_BASE_URL=https://api.deepseek.com/v1 LLM_MODEL=deepseek-chat docker compose up --build
+#
+# 启动后访问：
+#   前端：http://localhost:3000
+#   后端健康检查：http://localhost:8000/api/health
+
+services:
+  db:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-agent}
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    volumes:
+      - agent_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-agent}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-agent}
+      APP_TOKEN: ${APP_TOKEN:-demo-token}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      # 通用 OpenAI 兼容配置（留空即 Zero-LLM 模式）
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-qwen-plus}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-auto}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      # 向后兼容旧变量
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      Qwen_API_KEY: ${Qwen_API_KEY:-}
+      Qwen_CHAT_BASE_URL: ${Qwen_CHAT_BASE_URL:-}
+      Qwen_EMBEDDING_API_KEY: ${Qwen_EMBEDDING_API_KEY:-}
+      Qwen_EMBEDDING_BASE_URL: ${Qwen_EMBEDDING_BASE_URL:-}
+      Qwen_WORKSPACE: ${Qwen_WORKSPACE:-}
+      Qwen_REGION: ${Qwen_REGION:-cn-beijing}
+      WATCH_ENABLED: ${WATCH_ENABLED:-1}
+      MCP_STATELESS: ${MCP_STATELESS:-0}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ./frontend/frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000/api}
+        NEXT_PUBLIC_API_TOKEN: ${APP_TOKEN:-demo-token}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      BACKEND_INTERNAL_URL: http://api:8000
+      APP_PASSWORD: ${APP_PASSWORD:-}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+volumes:
+  agent_pgdata:
