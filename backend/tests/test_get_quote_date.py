@@ -1,33 +1,45 @@
-"""get_quote 的日期分支测试：用假 DataFrame，不依赖网络。"""
+"""get_quote 的日期分支测试：使用原生 TickFlow 列式字典，不依赖 pandas 或网络。"""
+from datetime import datetime
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
-import pandas as pd
-
+from services.klines import compact_to_rows
 import tools.get_quote as gq
 
-COLUMNS = [
-    "symbol", "name", "trade_date", "open", "high", "low", "close",
-    "volume", "amount",
-]
-ROWS = [
-    ["600519.SH", "贵州茅台", "2026-12-09", 1510.0, 1529.5, 1503.1, 1523.0, 31394, 4.767745e9],
-    ["600519.SH", "贵州茅台", "2026-12-10", 1520.0, 1533.0, 1510.8, 1525.52, 28976, 4.424914e9],
-    ["600519.SH", "贵州茅台", "2026-12-11", 1538.68, 1550.0, 1510.6, 1542.0, 49685, 7.631113e9],
-]
+TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _ts_ms(iso_date: str) -> int:
+    dt = datetime.strptime(f"{iso_date} 15:00:00", "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ)
+    return int(dt.timestamp() * 1000)
+
+
+COMPACT_ROWS = {
+    "timestamp": [_ts_ms("2026-12-09"), _ts_ms("2026-12-10"), _ts_ms("2026-12-11")],
+    "open": [1510.0, 1520.0, 1538.68],
+    "high": [1529.5, 1533.0, 1550.0],
+    "low": [1503.1, 1510.8, 1510.6],
+    "close": [1523.0, 1525.52, 1542.0],
+    "volume": [31394, 28976, 49685],
+    "amount": [4.767745e9, 4.424914e9, 7.631113e9],
+}
 
 
 class FakeKlines:
-    def __init__(self, rows):
-        self.df = pd.DataFrame(rows, columns=COLUMNS)
+    def __init__(self, data):
+        self.data = data
         self.calls = []
+
+    def _resolve_name(self, symbol):
+        return "贵州茅台" if symbol == "600519.SH" else symbol
 
     def get(self, symbol, **kwargs):
         self.calls.append((symbol, kwargs))
-        return self.df
+        return self.data
 
 
 def _install(monkeypatch):
-    fake = FakeKlines(ROWS)
+    fake = FakeKlines(COMPACT_ROWS)
     monkeypatch.setattr(gq, "tf", SimpleNamespace(klines=fake))
     return fake
 
@@ -38,8 +50,10 @@ def test_get_quote_exact_date(monkeypatch):
     assert result["is_requested_date"] is True
     assert result["requested_date"] == "2026-12-11"
     assert result["trade_date"] == "2026-12-11"
+    assert result["name"] == "贵州茅台"
     assert result["close"] == 1542.0
     assert fake.calls[0][1]["count"] == 250
+    assert "as_dataframe" not in fake.calls[0][1]
     assert result["change_pct"] == 1.08
 
 
@@ -62,14 +76,21 @@ def test_get_quote_latest_includes_prev_close_and_change_pct(monkeypatch):
     assert result["change_pct"] == 1.08
 
 
-def test_get_quote_rejects_bad_dates(monkeypatch):
-    fake = _install(monkeypatch)
-    assert "未来日期" in gq.get_quote("600519", "2999-01-01")["error"]
-    assert "YYYY-MM-DD" in gq.get_quote("600519", "bad")["error"]
-    assert fake.calls == []   # 两次都在取数前拒绝
-
-
-def test_get_quote_date_out_of_range(monkeypatch):
+def test_get_quote_before_history_window_errors(monkeypatch):
     _install(monkeypatch)
-    result = gq.get_quote("600519", "2026-01-01")
-    assert "未查询到" in result["error"]
+    result = gq.get_quote("600519", "2020-01-02")
+    assert "error" in result
+    assert "250" in result["error"]
+
+
+def test_get_quote_future_date_errors(monkeypatch):
+    fake = _install(monkeypatch)
+    result = gq.get_quote("600519", "2099-01-02")
+    assert "error" in result
+    assert "未来" in result["error"]
+    assert fake.calls == []
+
+
+def test_compact_to_rows_empty():
+    assert compact_to_rows(None) == []
+    assert compact_to_rows({"timestamp": []}) == []

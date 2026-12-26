@@ -25,4 +25,3 @@ readability-lxml==0.9
 
 # 行情数据
 tickflow==0.1.25
-pandas==3.0.5

@@ -64,15 +64,17 @@ def _num(v) -> float:
 
 def _snapshot(symbol: str, day: date) -> dict | None:
     """取 `day` 当天（含）之前的最后一根日K，并算出纪律判定要用的派生值。"""
+    from services.klines import fetch_kline_rows
+
     cache_key = (symbol, day.isoformat())
     cached = _SNAPSHOT_CACHE.get(cache_key)
     if cached is not None and time.time() - cached[0] < _SNAPSHOT_CACHE_TTL:
         return dict(cached[1])
-    df = tf.klines.get(symbol, period="1d", count=LOOKBACK, as_dataframe=True)
-    if df is None or df.empty:
+    rows = fetch_kline_rows(tf, symbol, period="1d", count=LOOKBACK)
+    if not rows:
         return None
 
-    dates = [str(d)[:10] for d in df["trade_date"].tolist()]
+    dates = [str(r.get("trade_date") or "")[:10] for r in rows]
     target = day.isoformat()
     idx = None
     for i, d in enumerate(dates):
@@ -83,8 +85,8 @@ def _snapshot(symbol: str, day: date) -> dict | None:
     if idx is None:                     # 该日期早于所有可用行情
         return None
 
-    closes = [_num(x) for x in df["close"].tolist()]
-    row = df.iloc[idx]
+    closes = [_num(r["close"]) for r in rows]
+    row = rows[idx]
     close = closes[idx]
     prev = closes[idx - 1] if idx > 0 else None
 

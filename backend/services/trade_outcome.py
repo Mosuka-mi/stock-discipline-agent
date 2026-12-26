@@ -104,15 +104,16 @@ OUTCOME_LOOKBACK = 300       # 取最近 300 根日K：覆盖 20 个交易日的
 BENCH_SYMBOL = "000300.SH"   # 沪深300，用作对照基准
 
 
-def _df_to_bars(df) -> list[dict]:
-    bars = []
-    for _, row in df.iterrows():
-        bars.append({
+def _rows_to_bars(rows: list[dict]) -> list[dict]:
+    return [
+        {
             "date": str(row["trade_date"])[:10],
             "close": float(row["close"]),
             "low": float(row["low"]),
-        })
-    return bars
+        }
+        for row in rows
+        if row.get("trade_date") and row.get("close") is not None and row.get("low") is not None
+    ]
 
 
 def refresh_outcomes(user_id: int | None = None, only_incomplete: bool = False) -> dict:
@@ -125,6 +126,7 @@ def refresh_outcomes(user_id: int | None = None, only_incomplete: bool = False) 
     from sqlalchemy import or_
     from models import TradeLog, TradeOutcome
     from database import session
+    from services.klines import fetch_kline_rows
     from tools.get_quote import _resolve_symbol, tf
 
     with session() as s:
@@ -151,12 +153,12 @@ def refresh_outcomes(user_id: int | None = None, only_incomplete: bool = False) 
             if code in bars_cache:
                 return bars_cache[code]
             symbol = _resolve_symbol(code)
-            df = tf.klines.get(symbol, period="1d", count=OUTCOME_LOOKBACK, as_dataframe=True) if symbol else None
-            bars_cache[code] = _df_to_bars(df) if df is not None and not df.empty else []
+            rows = fetch_kline_rows(tf, symbol, period="1d", count=OUTCOME_LOOKBACK) if symbol else []
+            bars_cache[code] = _rows_to_bars(rows) if rows else []
             return bars_cache[code]
 
-        bench_df = tf.klines.get(BENCH_SYMBOL, period="1d", count=OUTCOME_LOOKBACK, as_dataframe=True)
-        bench_bars = _df_to_bars(bench_df) if bench_df is not None and not bench_df.empty else []
+        bench_rows = fetch_kline_rows(tf, BENCH_SYMBOL, period="1d", count=OUTCOME_LOOKBACK)
+        bench_bars = _rows_to_bars(bench_rows) if bench_rows else []
 
         updated = skipped = skipped_complete = 0
         for t, existing in pairs:
