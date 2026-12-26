@@ -33,6 +33,12 @@
 - **示例交割单 CSV**：仓库内置 [examples/sample_trades.csv](examples/sample_trades.csv)（9 笔基于真实历史日 K 价格区间的脱敏成交明细），本地启动后可在 `/import` 一键载入体验。
 - **后端健康探针**：<https://stock-discipline-api.vercel.app/api/health>
 
+<p align="center">
+  <a href="https://stock-discipline-web.vercel.app/demo">
+    <img src="./assets/demo-walkthrough.gif" alt="Stock Discipline Agent Interactive Demo" width="100%" />
+  </a>
+</p>
+
 ---
 
 ## 核心架构：Deterministic Core + Probabilistic Shell

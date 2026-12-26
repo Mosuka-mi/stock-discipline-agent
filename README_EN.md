@@ -33,6 +33,12 @@
 - **Sample Broker CSV**: Included at [examples/sample_trades.csv](examples/sample_trades.csv) and loadable in one click inside `/import`.
 - **Backend Health Probe**: <https://stock-discipline-api.vercel.app/api/health>
 
+<p align="center">
+  <a href="https://stock-discipline-web.vercel.app/demo">
+    <img src="./assets/demo-walkthrough.gif" alt="Stock Discipline Agent Interactive Demo" width="100%" />
+  </a>
+</p>
+
 ---
 
 ## Architecture: Deterministic Core + Probabilistic Shell
