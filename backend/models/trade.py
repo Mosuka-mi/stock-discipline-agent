@@ -165,6 +165,13 @@ class UserPolicy(base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     version = Column(Integer, nullable=False, comment="从 1 开始；0 保留给默认策略")
+    ruleset_version = Column(
+        String(16),
+        nullable=False,
+        default="v1",
+        server_default="v1",
+        comment="策略绑定的规则集版本（v1 / v2）",
+    )
     thresholds = Column(
         JSONB,
         nullable=False,
@@ -179,6 +186,7 @@ class UserPolicy(base):
     def to_dict(self):
         return {
             "version": self.version,
+            "ruleset_version": self.ruleset_version,
             "policy_hash": self.policy_hash,
             "thresholds": self.thresholds,
             "note": self.note,

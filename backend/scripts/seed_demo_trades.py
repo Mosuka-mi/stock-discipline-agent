@@ -397,7 +397,9 @@ def main() -> None:
             s.commit()
 
         policy = load_policy(s, uid)
-        base_ctx = context_from_thresholds(policy["thresholds"]).model_dump()
+        base_ctx = context_from_thresholds(
+            policy["thresholds"], ruleset_version=policy["ruleset_version"]
+        ).model_dump()
         inserted: list[dict] = []
         inserted_rows: list[TradeLog] = []
 

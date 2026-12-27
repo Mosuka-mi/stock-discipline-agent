@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from datetime import date, datetime, time, timedelta
+from typing import Literal
 
 from sqlalchemy import func, or_
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -174,8 +175,9 @@ def verify_audit_chain(user: UserRef = Depends(get_current_user)):
 class PolicyUpdate(BaseModel):
     """阈值覆盖：只写要改的键，其余沿用当前策略。"""
 
-    overrides: dict[str, float]
+    overrides: dict[str, float] = {}
     note: str | None = None
+    ruleset_version: Literal["v1", "v2"] | None = None
 
 
 @router.get("/trades/policy")
@@ -196,7 +198,13 @@ def update_policy(payload: PolicyUpdate, user: UserRef = Depends(get_current_use
     """修改阈值 = 封存新版本（不可变）。旧版本保留，历史流水仍指向旧版本。"""
     with session() as s:
         try:
-            return seal_policy(s, user.id, payload.overrides, payload.note)
+            return seal_policy(
+                s,
+                user.id,
+                payload.overrides,
+                payload.note,
+                ruleset_version=payload.ruleset_version,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except ValidationError as exc:

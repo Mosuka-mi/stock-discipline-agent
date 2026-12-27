@@ -46,9 +46,9 @@ def test_registers_mcp_tool_and_call():
     n, result = asyncio.run(scenario())
     assert n == 1
     assert result["ok"] is True
-    # 追高类原始 35 分，分类预算封顶 30 → 100 - 30 - 25(超仓) = 45
-    assert result["score"] == 45
-    assert result["raw_penalty"] == 60
+    # v2：追高类原始 35 分封顶 30，单票仓位 30%（轻度）扣 20 → 100 - 30 - 20 = 50
+    assert result["score"] == 50
+    assert result["raw_penalty"] == 55
     assert [h["rule"] for h in result["hits"]] == [
         "over_position", "chase_top", "chase_day_surge", "far_above_ma20"
     ]
@@ -57,11 +57,12 @@ def test_registers_mcp_tool_and_call():
     assert (audit["overtrade"]["outcome"], audit["overtrade"]["actual"],
             audit["overtrade"]["limit"]) == ("pass", 1.0, 2.0)
     assert audit["panic_sell"]["outcome"] == "pass"
+    assert audit["panic_sell"]["status"] == "not_applicable"
     assert audit["panic_sell"]["actual"] is None
-    # 一行确定性摘要：模型复述它，而不是自己解读 10 条 rule_audit 数字
+    # 一行确定性摘要：模型复述它，而不是自己解读 15 条 rule_audit 数字
     assert result["audit_summary"] == (
-        "命中 4 条：over_position(扣25)、chase_top(扣15)、chase_day_surge(扣10)、"
-        "far_above_ma20(扣10)；通过 6 条"
+        "命中 4 条：over_position(扣20)、chase_top(扣15)、chase_day_surge(扣10)、"
+        "far_above_ma20(扣10)；通过 11 条"
     )
 
 
@@ -170,5 +171,5 @@ def test_stateless_mode_registers_and_calls(monkeypatch):
     n, result = asyncio.run(scenario())
     assert n == 1
     assert result["ok"] is True
-    assert result["score"] == 45
+    assert result["score"] == 50
     assert "audit_summary" in result

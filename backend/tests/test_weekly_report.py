@@ -289,3 +289,28 @@ def test_missing_rule_audit_is_reported_as_data_gap():
 
     assert r["missing_rule_audit"] == 1
     assert any("rule_audit" in g for g in r["data_gaps"])
+
+
+def test_rule_coverage_excludes_not_applicable_status():
+    audit = [
+        {"rule": "panic_sell", "outcome": "pass", "status": "not_applicable"},
+        {"rule": "averaging_down", "outcome": "pass", "status": "skipped"},
+        {"rule": "chase_day_surge", "outcome": "pass", "status": "pass", "actual": 1.0, "limit": 5.0},
+    ]
+    r = build_weekly([_t(rule_audit=audit)], WEEK)
+    cov = {x["rule"]: x for x in r["rule_coverage"]}
+    assert cov["panic_sell"]["unmeasured"] == 0
+    assert cov["averaging_down"]["unmeasured"] == 1
+    assert cov["chase_day_surge"]["readings"] == 1
+    assert r["unmeasured_total"] == 1
+
+
+def test_mixed_ruleset_versions_flagged():
+    rows = [
+        _t(day="2026-12-01", policy_version=1, ruleset_version="v1"),
+        _t(day="2026-12-02", policy_version=1, ruleset_version="v2"),
+    ]
+    r = build_weekly(rows, WEEK)
+    assert r["ruleset_versions"] == ["v1", "v2"]
+    assert r["mixed_policy"] is True
+    assert any("规则集版本" in g for g in r["data_gaps"])

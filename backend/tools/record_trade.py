@@ -50,11 +50,27 @@ Schema = {
                     "type": "number",
                     "description": "该票成交后占总仓位的百分比。可省略——省略时程序按持仓表自动估算；仅当用户明确给出时才填",
                 },
+                "planned_price": {
+                    "type": "number",
+                    "description": "盘前计划买入/成交价（从预检计划转成交时自动传入，用于核对追单偏离）",
+                },
             },
             "required": ["code", "side", "price", "qty"],
         },
     },
 }
+
+
+def infer_limit_up_pct(code: str, name: str | None = None) -> float:
+    """按 A 股板块代码前缀与名称推断涨跌停幅度 %（供 v2 归一化判定）。"""
+    c = (code or "").strip()
+    if c.startswith(("300", "301", "688", "689")):
+        return 20.0
+    if c.startswith(("8", "4", "92")):
+        return 30.0
+    if name and "ST" in name.upper():
+        return 5.0
+    return 10.0
 
 
 def _num(v) -> float:
@@ -216,6 +232,7 @@ def record_trade(
     reason: str | None = None,
     ts: str | None = None,
     position_pct_after: float | None = None,
+    planned_price: float | None = None,
 ) -> dict:
     from trade_discipline import run_tool
 
@@ -253,8 +270,9 @@ def record_trade(
     user_id = current_user_id.get()
     when_naive = when.replace(tzinfo=None)
 
-    # 卖出时才有的两项：成本价来自持仓表，持有天数按「本轮建仓」重放买卖流水计算
+    # 卖出时有成本盈亏与持有天数；买入已有持仓时算加仓前浮亏/浮盈（v2 averaging_down）
     pnl_pct = None
+    existing_pnl_pct = None
     hold_days = None
     with session() as s:
         holding = (
@@ -262,9 +280,12 @@ def record_trade(
             .filter(Holding.user_id == user_id, Holding.code == code)
             .first()
         )
-        if side == "sell" and holding is not None and float(holding.cost_price) > 0:
+        if holding is not None and float(holding.cost_price or 0) > 0:
             cost = float(holding.cost_price)
-            pnl_pct = round((float(price) - cost) / cost * 100, 2)
+            if side == "sell":
+                pnl_pct = round((float(price) - cost) / cost * 100, 2)
+            elif side == "buy" and int(holding.quantity or 0) > 0:
+                existing_pnl_pct = round((float(price) - cost) / cost * 100, 2)
 
         if side == "sell":
             prior = (
@@ -305,10 +326,10 @@ def record_trade(
                 "duplicate_trade_id": dup_id,
             }
 
-        # 近期流水：当日（成交前）全部 + 前 24h 同标的，供 overtrade / revenge_trade 判定。
+        # 近期流水：当日（成交前）全部 + 前 72h 同标的（覆盖跨周末反手判定），带前笔成交价供低吸豁免。
         # 本笔尚未落库，查出来的天然不含自身；ts 统一转成带时区，与库的契约对齐。
         day_start = when_naive.replace(hour=0, minute=0, second=0, microsecond=0)
-        window_start = when_naive - timedelta(hours=24)
+        window_start = when_naive - timedelta(hours=72)
         recent_rows = (
             s.query(TradeLog)
             .filter(
@@ -328,6 +349,7 @@ def record_trade(
                 "code": r.code,
                 "side": r.side,
                 "trade_id": str(r.id),
+                "price": float(r.price),
             }
             for r in recent_rows
         ]
@@ -340,9 +362,11 @@ def record_trade(
             )
             position_auto = position_pct_after is not None
 
-        # 密封策略：用用户当前生效的阈值评分；版本与指纹随流水一起冻结
+        # 密封策略：用用户当前生效的阈值与规则集版本评分；版本与指纹随流水一起冻结
         policy = load_policy(s, user_id)
-        policy_context = context_from_thresholds(policy["thresholds"]).model_dump()
+        policy_context = context_from_thresholds(
+            policy["thresholds"], ruleset_version=policy["ruleset_version"]
+        ).model_dump()
 
     args = {
         "ts": when.isoformat(),
@@ -351,6 +375,7 @@ def record_trade(
         "price": float(price),
         "qty": int(qty),
         "day_change": snap["day_change"],
+        "limit_up_pct": infer_limit_up_pct(code, snap["name"]),
         "ma20_dev": snap["ma20_dev"],
         "ma250_dev": snap["ma250_dev"],
         "day_high": snap["high"],
@@ -362,6 +387,10 @@ def record_trade(
         args["position_pct_after"] = float(position_pct_after)
     if pnl_pct is not None:
         args["pnl_pct"] = pnl_pct
+    if existing_pnl_pct is not None:
+        args["existing_pnl_pct"] = existing_pnl_pct
+    if planned_price is not None:
+        args["planned_price"] = float(planned_price)
     if hold_days is not None:
         args["hold_days"] = hold_days
     # 阈值来自用户策略；recent 是输入数据，覆盖默认的空列表

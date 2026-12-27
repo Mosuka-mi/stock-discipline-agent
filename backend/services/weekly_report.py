@@ -20,7 +20,9 @@ from datetime import date, datetime, timedelta
 from services.near_miss import build_near_miss
 from services.report_labels import (
     DEFAULT_CATEGORY_BUDGET,
+    DEFAULT_CATEGORY_BUDGET_BY_VERSION,
     RULE_CATEGORY,
+    RULE_CATEGORY_BY_VERSION,
     RULE_LABELS,
     RULE_ORDER,
     hit_level,
@@ -108,8 +110,9 @@ def _score_stats(rows: list[dict]) -> dict:
 
 
 def _row_budgets(row: dict) -> dict[str, int]:
-    """从流水的阈值快照取分类预算；老流水没有快照时退回内置默认值。"""
-    budgets = dict(DEFAULT_CATEGORY_BUDGET)
+    """从流水的阈值快照取分类预算；老流水没有快照时按 ruleset_version 退回默认值。"""
+    rv = str(row.get("ruleset_version") or "v1")
+    budgets = dict(DEFAULT_CATEGORY_BUDGET_BY_VERSION.get(rv, DEFAULT_CATEGORY_BUDGET))
     thresholds = row.get("thresholds") or {}
     if isinstance(thresholds, dict):
         for key, value in thresholds.items():
@@ -131,10 +134,12 @@ def _row_applied_penalty(row: dict) -> int:
     if not hits:
         return 0
     budgets = _row_budgets(row)
+    rv = str(row.get("ruleset_version") or "v1")
+    cat_map = RULE_CATEGORY_BY_VERSION.get(rv, RULE_CATEGORY)
     by_category: dict[str, int] = {}
     for h in hits:
         rule = str(h.get("rule") or "")
-        category = RULE_CATEGORY.get(rule, "other")
+        category = cat_map.get(rule, "other")
         by_category[category] = by_category.get(category, 0) + int(h.get("penalty") or 0)
     applied = 0
     for category, penalty in by_category.items():
@@ -205,17 +210,17 @@ def _policy_summary(rows: list[dict]) -> dict:
     return {
         "policy_versions": versions,
         "policy_hashes": hashes,
-        "mixed_policy": len(versions) > 1,
+        "mixed_policy": len(versions) > 1 or len(rulesets) > 1,
         "policy_version_missing": sum(1 for r in rows if r.get("policy_version") is None),
         "ruleset_versions": rulesets,
     }
 
 
 def _rule_coverage(rows: list[dict]) -> tuple[list[dict], int, int]:
-    """规则留痕覆盖度：区分「通过」与「因缺数据未参与判定」。
+    """规则留痕覆盖度：区分「通过」「不适用」与「因缺数据未参与判定」。
 
     返回 (coverage, missing_rule_audit, unmeasured_total)。
-    零命中不等于全部规则通过：缺仓位、缺持有天数、历史不足 250 根时规则不适用。
+    优先消费 RuleAudit.status；无 status 字段的旧数据回退 actual/limit 判定。
     """
     stats: dict[str, dict] = {}
     missing_audit = 0
@@ -236,7 +241,16 @@ def _rule_coverage(rows: list[dict]) -> tuple[list[dict], int, int]:
                 "readings": 0,
                 "unmeasured": 0,
             })
-            if entry.get("outcome") == "hit":
+            status = entry.get("status")
+            if status == "hit":
+                item["hits"] += 1
+            elif status == "pass":
+                item["readings"] += 1
+            elif status == "skipped":
+                item["unmeasured"] += 1
+            elif status == "not_applicable":
+                continue
+            elif entry.get("outcome") == "hit":
                 item["hits"] += 1
             elif entry.get("actual") is not None and entry.get("limit") is not None:
                 item["readings"] += 1
@@ -377,7 +391,17 @@ def _data_gaps(
         gaps.append(f"合规组与违规组样本未同时达到 {min_sample} 笔，收益对照仅作明细。")
     if policy.get("mixed_policy"):
         versions = "、".join(f"v{v}" for v in policy.get("policy_versions") or [])
-        gaps.append(f"{unit}跨 {len(policy.get('policy_versions') or [])} 个策略版本（{versions}），评分与合规率不可直接比较。")
+        rulesets = "、".join(policy.get("ruleset_versions") or [])
+        if len(policy.get("ruleset_versions") or []) > 1:
+            gaps.append(
+                f"{unit}跨规则集版本（{rulesets}）"
+                + (f"与策略版本（{versions}）" if versions else "")
+                + "，评分与合规率不可直接比较。"
+            )
+        else:
+            gaps.append(
+                f"{unit}跨 {len(policy.get('policy_versions') or [])} 个策略版本（{versions}），评分与合规率不可直接比较。"
+            )
     if policy.get("policy_version_missing"):
         gaps.append(f"{policy['policy_version_missing']} 笔流水缺少策略版本记录。")
     if missing_audit:

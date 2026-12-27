@@ -50,6 +50,7 @@ type NearMiss = {
 
 type PolicyInfo = {
   version: number;
+  ruleset_version?: string;
   policy_hash: string;
   thresholds: Record<string, number>;
   note: string | null;
@@ -58,6 +59,7 @@ type PolicyInfo = {
 
 type PolicyVersion = {
   version: number;
+  ruleset_version?: string;
   policy_hash: string;
   thresholds: Record<string, number>;
   note: string | null;
@@ -84,6 +86,7 @@ export default function Review() {
   const [policyHistory, setPolicyHistory] = useState<PolicyVersion[]>([]);
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [upgradingPolicy, setUpgradingPolicy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [start, setStart] = useState("");
@@ -139,6 +142,26 @@ export default function Review() {
       }
     } catch {
       // 治理卡加载失败不影响主报告
+    }
+  }
+
+  async function upgradePolicyToV2() {
+    try {
+      setUpgradingPolicy(true);
+      const res = await fetch(`${API}/trades/policy`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
+        body: JSON.stringify({
+          overrides: {},
+          ruleset_version: "v2",
+          note: "升级至 rules-v2",
+        }),
+      });
+      if (res.ok) {
+        await fetchGovernance();
+      }
+    } finally {
+      setUpgradingPolicy(false);
     }
   }
 
@@ -413,10 +436,21 @@ export default function Review() {
               <div className="flex items-center justify-between">
                 <h2 className="font-medium text-gray-800">密封策略</h2>
                 {policy && (
-                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
-                    v{policy.version}
-                    {policy.source === "default" ? " · 内置默认" : " · 自定义"}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                      rules-{policy.ruleset_version ?? "v1"} · 策略 v{policy.version}
+                      {policy.source === "default" ? " · 内置默认" : " · 自定义"}
+                    </span>
+                    {policy.ruleset_version === "v1" && (
+                      <button
+                        onClick={upgradePolicyToV2}
+                        disabled={upgradingPolicy}
+                        className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-600 hover:bg-blue-100 disabled:opacity-50"
+                      >
+                        {upgradingPolicy ? "升级中…" : "升级到 v2"}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {policy ? (

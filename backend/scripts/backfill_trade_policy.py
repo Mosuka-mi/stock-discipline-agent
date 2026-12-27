@@ -22,14 +22,15 @@ from trade_discipline.policy import policy_hash                          # noqa:
 
 
 def backfill() -> dict:
-    default_hash = baseline_policy()["policy_hash"]
     with session() as db:
         rows = db.query(TradeLog).filter(TradeLog.policy_hash.is_(None)).all()
         filled = 0
         for row in rows:
             if not row.thresholds:
                 continue
-            ctx = context_from_thresholds(row.thresholds)
+            rv = row.ruleset_version or "v1"
+            default_hash = baseline_policy(rv)["policy_hash"]
+            ctx = context_from_thresholds(row.thresholds, ruleset_version=rv)
             row.policy_hash = policy_hash(ctx)
             row.policy_version = 0 if row.policy_hash == default_hash else None
             filled += 1

@@ -157,7 +157,9 @@ def with_user_policy(tool_name: str, args: dict) -> dict:
             return args
         with session() as s:
             policy = load_policy(s, uid)
-        ctx = context_from_thresholds(policy["thresholds"]).model_dump()
+        ctx = context_from_thresholds(
+            policy["thresholds"], ruleset_version=policy["ruleset_version"]
+        ).model_dump()
         merged = dict(args.get("context") or {})
         new_args = dict(args)
         new_args["context"] = {**ctx, **merged}

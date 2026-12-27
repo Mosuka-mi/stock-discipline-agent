@@ -97,7 +97,7 @@ def recent_briefs(db, user_id: int, code: str, when_naive: datetime) -> list[dic
     from models import TradeLog
 
     day_start = when_naive.replace(hour=0, minute=0, second=0, microsecond=0)
-    window_start = when_naive - timedelta(hours=24)
+    window_start = when_naive - timedelta(hours=72)
     rows = (
         db.query(TradeLog)
         .filter(
@@ -117,6 +117,7 @@ def recent_briefs(db, user_id: int, code: str, when_naive: datetime) -> list[dic
             "code": r.code,
             "side": r.side,
             "trade_id": str(r.id),
+            "price": float(r.price),
         }
         for r in rows
     ]
@@ -136,6 +137,9 @@ def build_preflight_args(
     hold_days: int | None,
     recent: list[dict],
     policy_context: dict,
+    limit_up_pct: float | None = None,
+    existing_pnl_pct: float | None = None,
+    planned_price: float | None = None,
 ) -> dict:
     """拼成 trade_discipline.run_tool 的扁平参数（纯函数，便于单测）。"""
     args = {
@@ -150,12 +154,18 @@ def build_preflight_args(
         "day_high": snap["high"],
         "day_low": snap["low"],
     }
+    if limit_up_pct is not None:
+        args["limit_up_pct"] = float(limit_up_pct)
     if reason:
         args["reason"] = reason
     if position_pct_after is not None:
         args["position_pct_after"] = float(position_pct_after)
     if pnl_pct is not None:
         args["pnl_pct"] = pnl_pct
+    if existing_pnl_pct is not None:
+        args["existing_pnl_pct"] = existing_pnl_pct
+    if planned_price is not None:
+        args["planned_price"] = float(planned_price)
     if hold_days is not None:
         args["hold_days"] = hold_days
     args["context"] = {**policy_context, "recent": recent}
@@ -211,7 +221,7 @@ def run_preflight(db, user_id: int, payload: dict) -> dict:
     """执行一次盘前预检。只读：不写 trade_logs / 持仓 / 审计链。"""
     from tools.get_quote import _resolve_symbol
     from tools.record_trade import (
-        _estimate_position_pct, _snapshot, holding_open_since,
+        _estimate_position_pct, _snapshot, holding_open_since, infer_limit_up_pct,
     )
     from models import Holding, TradeLog
     from trade_discipline import run_tool
@@ -238,10 +248,14 @@ def run_preflight(db, user_id: int, payload: dict) -> dict:
         .first()
     )
     pnl_pct = None
+    existing_pnl_pct = None
     hold_days = None
-    if side == "sell" and holding is not None and float(holding.cost_price) > 0:
+    if holding is not None and float(holding.cost_price or 0) > 0:
         cost = float(holding.cost_price)
-        pnl_pct = round((price - cost) / cost * 100, 2)
+        if side == "sell":
+            pnl_pct = round((price - cost) / cost * 100, 2)
+        elif side == "buy" and int(holding.quantity or 0) > 0:
+            existing_pnl_pct = round((price - cost) / cost * 100, 2)
     if side == "sell":
         prior = (
             db.query(TradeLog.ts, TradeLog.side, TradeLog.qty)
@@ -264,13 +278,17 @@ def run_preflight(db, user_id: int, payload: dict) -> dict:
         position_auto = position_pct_after is not None
 
     policy = load_policy(db, user_id)
-    policy_context = context_from_thresholds(policy["thresholds"]).model_dump()
+    policy_context = context_from_thresholds(
+        policy["thresholds"], ruleset_version=policy["ruleset_version"]
+    ).model_dump()
     recent = recent_briefs(db, user_id, code, when_naive)
     args = build_preflight_args(
         code=code, side=side, price=price, qty=qty, reason=data["reason"],
         when_iso=when.isoformat(), snap=snap,
         position_pct_after=position_pct_after, pnl_pct=pnl_pct, hold_days=hold_days,
         recent=recent, policy_context=policy_context,
+        limit_up_pct=infer_limit_up_pct(code, snap["name"]),
+        existing_pnl_pct=existing_pnl_pct,
     )
     review = run_tool(args)
     if not review.get("ok"):
@@ -419,6 +437,8 @@ def trade_args_from_plan(plan) -> dict:
         args["ts"] = plan.ts.replace(tzinfo=TZ).isoformat()
     if not plan.position_auto and plan.position_pct_after is not None:
         args["position_pct_after"] = float(plan.position_pct_after)
+    if plan.price is not None:
+        args["planned_price"] = float(plan.price)
     return args
 
 
