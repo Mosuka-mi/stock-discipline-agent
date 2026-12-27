@@ -20,7 +20,7 @@ RUN apt-get update \
 # 依赖先装：改代码不会打掉这一层
 COPY requirements.txt .
 RUN pip install -r requirements.txt \
-    && pip install "trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@ed02fc0c378f7fd9014991d410cb0ee9aa379997"
+    && pip install "trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@f72f65f5d5afe8861f2faa5a959e446e316dac0c"
 
 COPY . .
 

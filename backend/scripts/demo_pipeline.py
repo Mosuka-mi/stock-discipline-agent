@@ -93,7 +93,7 @@ def _snapshot(kind: str) -> dict:
     if kind == "panic":
         return {"day_change": -5.2, "day_high": 10.60, "day_low": 9.80, "price": 10.00,
                 "reason": "跌破止损线按计划执行", "position_pct_after": 8.0,
-                "hold_days": 2, "pnl_pct": -9.0}
+                "hold_days": 2, "pnl_pct": -5.2}
     # late：亏损已超止损线，却拖了 8 天才卖
     return {"day_change": -1.0, "day_high": 10.60, "day_low": 9.80, "price": 10.00,
             "reason": "跌破止损线按计划执行", "position_pct_after": 8.0,

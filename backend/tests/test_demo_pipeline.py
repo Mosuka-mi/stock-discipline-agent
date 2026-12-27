@@ -35,10 +35,10 @@ def test_demo_shows_category_budget():
     demo = build_demo()
     focus = demo["focus"]
 
-    assert focus["raw_penalty"] == 75
+    assert focus["raw_penalty"] == 70
     assert focus["raw_penalty"] > 100 - focus["score"]
-    assert focus["category_penalty"] == {"chase": 30, "position": 25, "record": 5}
-    assert focus["score"] == 100 - 60
+    assert focus["category_penalty"] == {"chase": 30, "position": 20, "record": 5}
+    assert focus["score"] == 100 - 55
 
 
 def test_demo_is_deterministic():

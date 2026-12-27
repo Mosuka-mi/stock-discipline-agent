@@ -5,4 +5,4 @@
 -r requirements.txt
 
 # 钉 commit：部署与本地验证的评分库版本一致
-trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@ed02fc0c378f7fd9014991d410cb0ee9aa379997
+trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@f72f65f5d5afe8861f2faa5a959e446e316dac0c

@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install -U pip
           pip install -r requirements.txt pytest
-          pip install "trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@ed02fc0c378f7fd9014991d410cb0ee9aa379997"
+          pip install "trade-discipline[mcp] @ git+https://github.com/Mosuka-mi/trade-discipline.git@f72f65f5d5afe8861f2faa5a959e446e316dac0c"
       - name: Run backend tests
         run: python -m pytest -q
 
